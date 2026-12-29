@@ -114,3 +114,25 @@ test('service log clearing keeps the active append handle and project records in
   assert.equal(service.projects.get(imported.id).name, 'Log fixture');
   assert.ok((await fs.readFile(path.join(project, 'index.ink'), 'utf8')).includes('Logs'));
 });
+
+test('a failure remains pending until its device diagnostic is available to waiters', async () => {
+  const jobs = new Jobs(() => {});
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  jobs.onFailure = async error => {
+    started.resolve();
+    await release.promise;
+    error.deviceDiagnostic = {state:'restricted'};
+    return 'diagnostic-id';
+  };
+  const job = jobs.start('deploy', 'project', async () => { throw new Error('Permission denied'); });
+  await started.promise;
+  const pending = jobs.wait(job.id);
+  try {
+    assert.equal(jobs.get(job.id).status, 'running');
+    assert.deepEqual((await jobs.delete([job.id])).skippedRunningIds, [job.id]);
+  } finally { release.resolve(); }
+  const result = await pending;
+  assert.equal(result.status, 'failed');
+  assert.equal(result.diagnosticId, 'diagnostic-id');
+  assert.equal(result.deviceDiagnostic.state, 'restricted');
+});

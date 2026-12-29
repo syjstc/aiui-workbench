@@ -26,7 +26,8 @@ export class Jobs {
         job.result = await work({ signal: controller.signal, progress });
         job.status = controller.signal.aborted ? 'cancelled' : 'succeeded';
       } catch (e) {
-        job.status = controller.signal.aborted ? 'cancelled' : 'failed';
+        // Keep the job running until its failure and recovery are visible together.
+        const status = controller.signal.aborted ? 'cancelled' : 'failed';
         try { job.diagnosticId = e.diagnosticId || await this.onFailure?.(e, job); }
         finally {
           // The failure hook may add device recovery. Preserve the original
@@ -35,6 +36,7 @@ export class Jobs {
           if (e.result) job.result = e.result;
           if (e.deviceDiagnostic) job.deviceDiagnostic = e.deviceDiagnostic;
           if (e.recovery) job.recovery = e.recovery;
+          job.status = status;
         }
       } finally {
         job.finishedAt = new Date().toISOString(); this.controllers.delete(job.id);
