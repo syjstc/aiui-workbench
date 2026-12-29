@@ -1,3 +1,4 @@
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,10 +36,24 @@ try {
   assert.equal(await page.locator('.wireless-connection').count(), 0);
   await page.locator('.device-connection-methods').getByRole('tab', { name: '无线连接', exact: true }).click();
   const config = (await page.evaluate(() => window.workbench.call('aiui_mcp_config'))).mcpServers['aiui-workbench'];
-  client = new Client({ name: 'connection-package-smoke', version: '1.0.0' });
+  client = new Client({ name: 'connection-package-smoke', version: '1.0.0' }, {capabilities:{elicitation:{form:{}}}});
+  let confirmation;
+  client.setRequestHandler(ElicitRequestSchema, ({params}) => { confirmation = params; return {action:'cancel'}; });
   await client.connect(new StdioClientTransport({ command: config.command, args: config.args, env: { ...env, ...config.env }, stderr: 'pipe' }), { timeout: 15000 });
   const tools = (await client.listTools()).tools;
-  for (const name of ['aiui_connection_guide', 'aiui_adb_pair_qr']) assert.ok(tools.some(tool => tool.name === name));
+  const cancelled = await client.callTool({name:'aiui_glasses_control', arguments:{action:'reboot',serial:'qa-only',confirmSerial:'qa-only'}});
+  assert.match(confirmation.message,/重启眼镜.*qa-only/s);
+  assert.equal(cancelled.isError,true);
+  assert.equal(JSON.parse(cancelled.content[0].text).status,'cancelled');
+  console.log('PASS packaged MCP confirmation and cancellation');
+  assert.match(client.getInstructions(),/复查本轮新增的临时包/);
+  for (const name of ['aiui_workflow_continue','aiui_device_deploy','aiui_glasses_install']) assert.match(tools.find(t=>t.name===name).description,/按授权卸载本轮新增/);
+  const response=async(name,args)=>{const result=await client.callTool({name,arguments:args});assert.ok(!result.isError);return JSON.parse(result.content.find(i=>i.type==='text').text)};
+  const context=await response('aiui_context_get',{});
+  assert.match(context.instruction,/保留主包/);
+  assert.match((await response('aiui_skill_read',{path:'references/verification.md'})).content,/confirmAgentId/);
+  console.log('PASS packaged MCP instructions, 3 entry points, project context and verification checklist');
+  for (const name of ['aiui_connection_guide', 'aiui_adb_pair_qr','aiui_aix_audit','aiui_local_lessons','aiui_device_deploy']) assert.ok(tools.some(tool => tool.name === name));
   const skill = await client.callTool({ name: 'aiui_skill_read', arguments: { path: 'references/connection.md' } });
   assert.equal(skill.isError, undefined); assert.match(skill.content[0].text, /Remote control/);
   for (const locale of ['zh-CN', 'en']) {
@@ -51,6 +66,12 @@ try {
   const id = JSON.parse(qr.content.find(item => item.type === 'text').text).id;
   const cancel = await client.callTool({ name: 'aiui_adb_pair_qr', arguments: { action: 'cancel', id } });
   assert.equal(cancel.isError, undefined);
+  assert.ok(tools.find(t=>t.name==='aiui_device_deploy').inputSchema.properties.artifactSha256);
+  assert.ok(tools.find(t=>t.name==='aiui_glasses_logs').inputSchema.properties.since);
+  await page.locator('.sidebar').getByRole('button',{name:'连接 AI 工具',exact:true}).click();
+  await page.getByRole('button',{name:'本机经验',exact:true}).click();
+  await page.getByRole('button',{name:'全局经验',exact:true}).waitFor();
+  await page.locator('.sidebar').getByRole('button',{name:'连接眼镜',exact:true}).click();
   await page.getByRole('button', { name: 'Switch to English', exact: true }).click();
   await page.getByRole('list', { name: 'Connection progress', exact: true }).waitFor();
   assert.deepEqual(errors, []);

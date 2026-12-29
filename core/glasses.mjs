@@ -5,6 +5,7 @@ import { parseDevices } from './devices.mjs';
 import { AndroidAppInfo } from './android-app-info.mjs';
 import { SettingsFocus } from './settings-focus.mjs';
 import { withAdbRecovery, adbFailureState, diagnoseAdbFailure } from './adb-access.mjs';
+import { diagnosticValue } from './diagnostics.mjs';
 
 const MiB = 1024 * 1024;
 export const KEY_CODES = { home: 3, back: 4, up: 19, down: 20, left: 21, right: 22, enter: 23, volumeUp: 24, volumeDown: 25, wake: 224, sleep: 223 };
@@ -91,7 +92,7 @@ export class GlassesTools {
     }));
     if (Object.keys(values).length === 0) throw new Error(warnings[0]?.message || '无法读取系统信息');
     const props = parseProperties(values.properties || ''), memory = Object.fromEntries([...(values.memory || '').matchAll(/^(\w+):\s+(\d+)\s+kB/gm)].map(m => [m[1], Number(m[2]) * 1024]));
-    return { serial, checkedAt: new Date().toISOString(), system: { model: props['ro.product.model'] || '', manufacturer: props['ro.product.manufacturer'] || '', android: props['ro.build.version.release'] || '', api: props['ro.build.version.sdk'] || '', abi: props['ro.product.cpu.abilist'] || props['ro.product.cpu.abi'] || '', build: props['ro.build.display.id'] || '', securityPatch: props['ro.build.version.security_patch'] || '', screen: values.screen?.trim() || '', density: values.density?.trim() || '', uptimeSeconds: number(values.uptime?.trim().split(/\s/)[0]) }, storage: parseStorage(values.storage || ''), memory: { total: memory.MemTotal ?? null, available: memory.MemAvailable ?? null }, battery: parseBattery(values.battery || ''), network: (values.network || '').trim(), warnings };
+    return { serial, checkedAt: new Date().toISOString(), system: { model: props['ro.product.model'] || '', manufacturer: props['ro.product.manufacturer'] || '', android: props['ro.build.version.release'] || '', api: props['ro.build.version.sdk'] || '', abi: props['ro.product.cpu.abilist'] || props['ro.product.cpu.abi'] || '', build: props['ro.build.display.id'] || '', securityPatch: props['ro.build.version.security_patch'] || '', screen: values.screen?.trim() || '', density: values.density?.trim() || '', uptimeSeconds: number(values.uptime?.trim().split(/\s/)[0]), inkVersion: props['debug.rokid.ink.version'] || '', inkBuildTime: props['debug.rokid.ink.build_time'] || '' }, storage: parseStorage(values.storage || ''), memory: { total: memory.MemTotal ?? null, available: memory.MemAvailable ?? null }, battery: parseBattery(values.battery || ''), network: (values.network || '').trim(), warnings };
   }
   async files({ serial, path: requested = '/sdcard' }) {
     const directory = devicePath(requested); await this.ready(serial);
@@ -250,12 +251,30 @@ export class GlassesTools {
     }
     return { serial, ...await this.saveArtifact('png', bytes), data: bytes.toString('base64'), width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   }
-  async logs({ serial, lines = 500 }) {
+  async logs({ serial, lines = 500, since, pid, tags, buffers, detail = 'full' }) {
     if (!Number.isInteger(lines) || lines < 100 || lines > 5000) throw new Error('日志行数应在 100–5000 之间');
+    const start = since ? Date.parse(since) : null;
+    if (since && !(start >= 0)) throw new Error('日志开始时间必须是有效的 ISO 时间');
     await this.ready(serial);
-    const result = await this.adbCommand(serial, ['logcat', '-d', '-t', String(lines), '-v', 'threadtime'], { maxBytes: 8 * MiB });
+    const sources = buffers?.includes('all') ? ['all'] : [...new Set(buffers)];
+    const command = [
+      'logcat', '-d', '-t', since ? (start / 1000).toFixed(3) : String(lines), '-v', 'threadtime',
+      ...sources.flatMap(buffer => ['-b', buffer]),
+      ...(pid ? [`--pid=${pid}`] : []),
+      ...(tags ? ['-s', ...new Set(tags.map(tag => tag + ':V'))] : []),
+    ];
+    const result = await this.adbCommand(serial, command, { maxBytes: 8 * MiB });
     const output = result.stdout.toString('utf8');
-    return { serial, output, lines, ...await this.saveArtifact('txt', result.stdout) };
+    const artifact = await this.saveArtifact('txt', result.stdout);
+    if (detail === 'full') return { serial, output, lines, ...artifact };
+    const rows = output.split(/\r?\n/).filter(line => line && !line.startsWith('---------'));
+    const attention = rows.filter(line => /^\S+\s+\S+\s+\d+\s+\d+\s+[WEF]\s/.test(line));
+    const excerpts = (attention.length ? attention : rows).slice(-12).map(line => diagnosticValue(line).slice(0, 280));
+    return {
+      serial, ...artifact, capturedLines:rows.length, excerpts, omittedLines:rows.length - excerpts.length,
+      filter:{ ...(since ? { since } : { lines }), pid, tags, buffers:sources.length ? sources : undefined },
+      capture:'available-device-buffer',
+    };
   }
   async control({ serial, action, confirmSerial }) {
     if (!Object.hasOwn(KEY_CODES, action) && !['settings', 'reboot'].includes(action)) throw new Error('不支持的快捷操作');

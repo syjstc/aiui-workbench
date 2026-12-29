@@ -6,6 +6,9 @@ export const POSE_AXES = [
 export const NEUTRAL_POSE = Object.freeze({ yaw: 0, pitch: 0, roll: 0 });
 export const DEFAULT_MOUSE = Object.freeze({ enabled: true, sensitivity: 0.25 });
 export const DEFAULT_MOTION = Object.freeze({ enabled: false, pattern: 'yaw', amplitude: 20, periodMs: 5000 });
+// Degrees per second while a head key stays down. Keyboard head control is a
+// continuous 3DoF input and never shares a key with the discrete temple keys.
+export const DEFAULT_KEYBOARD = Object.freeze({ enabled: true, speed: 60 });
 
 export function motionPose(origin, motion, elapsedMs) {
   const phase = elapsedMs / motion.periodMs * Math.PI * 2;
@@ -29,6 +32,18 @@ export function dragPose(pose, dx, dy, sensitivity, rollOnly) {
   return updatePose(pose, rollOnly
     ? { roll: pose.roll + dx * sensitivity }
     : { yaw: pose.yaw + dx * sensitivity, pitch: pose.pitch - dy * sensitivity });
+}
+
+// Continuous turning from held keys. Yaw and pitch share one diagonal so two
+// keys cannot turn faster than one; roll stays an independent axis.
+export function turnPose(pose, intent, degrees) {
+  const length = Math.hypot(intent.yaw || 0, intent.pitch || 0);
+  const scale = length > 1 ? 1 / length : 1;
+  return updatePose(pose, {
+    yaw: pose.yaw + (intent.yaw || 0) * scale * degrees,
+    pitch: pose.pitch + (intent.pitch || 0) * scale * degrees,
+    roll: pose.roll + (intent.roll || 0) * degrees,
+  });
 }
 
 const mul = ([ax, ay, az, aw], [bx, by, bz, bw]) => [

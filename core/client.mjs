@@ -104,11 +104,13 @@ export async function connect(home = homePath(), { autoStart = true, requireCurr
     })();
     try { return await refreshing; } finally { refreshing = null; }
   }
-  async function call(tool,args={},actor='client') {
+  async function call(tool,args={},actor='client',{confirmedConnection,signal}={}) {
     const current = await refresh();
+    signal?.throwIfAborted();
+    if (confirmedConnection && identity(current) !== identity(confirmedConnection)) throw Error('确认期间工坊服务已切换，本次操作未执行。');
     // A write may have completed before its response was lost. Never replay it
     // automatically after a disconnect; the next call rediscovers the service.
-    const r=await fetch(current.origin+'/api/call',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${current.token}`},body:JSON.stringify({tool,args,actor}),signal:AbortSignal.timeout(120000)});
+    const r=await fetch(current.origin+'/api/call',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${current.token}`},body:JSON.stringify({tool,args,actor,...(confirmedConnection ? {userConfirmation:'mcp-form'} : {})}),signal:AbortSignal.timeout(120000)});
     const value=await r.json();if(!r.ok||value.error)throw Object.assign(new Error(value.error||`HTTP ${r.status}`),{diagnosticId:value.diagnosticId,sharedDiagnostics:value.sharedDiagnostics,deviceDiagnostic:value.deviceDiagnostic,recovery:value.recovery});return value.result;
   }
   async function catalog(options = {}) {

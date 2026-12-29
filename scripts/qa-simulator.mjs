@@ -117,6 +117,33 @@ try{
  });
  await check('Shift 移动和右键移动独立控制侧倾',async()=>{await drag(screen(),40,20,{shift:true});await poseMatches({yaw:20,pitch:10,roll:10});await drag(screen(),-20,0,{button:'right'});await poseMatches({yaw:20,pitch:10,roll:5});});
  await check('头部模型可无按键移动控制，应用与角度读数同步',async()=>{await page.getByRole('button',{name:'头部动作',exact:true}).click();await drag(page.locator('.head-model canvas'),40,0);await poseMatches({yaw:30,pitch:10,roll:5});assert.equal(await page.locator('[data-axis="yaw"]').textContent(),'30.0°');await page.screenshot({path:path.join(output,'02-head-model-pose.png')});});
+ await check('画面内 W A S D 与 Q E 连续转动头部，镜腿方向键与确认不受影响',async()=>{
+  await act('pose',{yaw:0,pitch:0,roll:0});await act('keyboard',{enabled:true,speed:60});
+  const taps=(await logs()).filter(l=>l.message.includes('PROBE_TAP')).length;
+  await screen().focus();
+  await page.keyboard.down('KeyD');await pause(400);await page.keyboard.up('KeyD');
+  await until(async()=>{const p=(await state()).state.pose;return p.yaw>8;});
+  await page.keyboard.down('KeyW');await pause(300);await page.keyboard.up('KeyW');
+  await until(async()=>{const p=(await state()).state.pose;return p.pitch>4;});
+  await page.keyboard.down('KeyE');await until(async()=>(await state()).state.keyboard.held.includes('KeyE'));await page.keyboard.up('KeyE');
+  await until(async()=>!(await state()).state.keyboard.held.length);
+  const turned=(await state()).state.pose;assert.ok(turned.roll>0);
+  await page.keyboard.press('ArrowRight');await pause(250);
+  assert.deepEqual((await state()).state.pose,turned);
+  assert.equal((await logs()).filter(l=>l.message.includes('PROBE_TAP')).length,taps);
+ });
+ await check('焦点在工坊窗口时也能键盘转头，开关与转速生效，关闭后按键交还应用',async()=>{
+  await act('pose',{yaw:0,pitch:0,roll:0});
+  await page.getByRole('button',{name:'头部动作',exact:true}).click();
+  await page.getByRole('slider',{name:'键盘转速',exact:true}).fill('120');await until(async()=>(await state()).state.keyboard.speed===120);
+  await page.keyboard.down('KeyA');await pause(350);await page.keyboard.up('KeyA');
+  await until(async()=>(await state()).state.pose.yaw<-15);
+  await page.getByRole('checkbox',{name:'键盘转头',exact:true}).click();await until(async()=>(await state()).state.keyboard.enabled===false);
+  const frozen=(await state()).state.pose;await page.keyboard.down('KeyD');await pause(250);await page.keyboard.up('KeyD');
+  assert.deepEqual((await state()).state.pose,frozen);
+  await page.getByRole('checkbox',{name:'键盘转头',exact:true}).click();await until(async()=>(await state()).state.keyboard.enabled);
+  await act('keyboard',{speed:60});await until(async()=>(await state()).state.keyboard.speed===60);
+ });
  await check('回正、灵敏度、精确滑条和外部姿态同步',async()=>{
   await page.getByRole('button',{name:'姿态回正',exact:true}).click();await poseMatches({yaw:0,pitch:0,roll:0});
   await page.getByText('精确姿态',{exact:true}).click();
@@ -182,7 +209,7 @@ try{
  });
  await check('固定回桌面入口停止实例、清理输入和自动演示',async()=>{
   await act('pose_motion',{enabled:true});await page.getByRole('button',{name:'回到桌面',exact:true}).click();await page.getByRole('region',{name:'模拟器桌面'}).waitFor();
-  const s=(await state()).state;assert.equal(s.running,false);assert.equal(s.sensorSessions,0);assert.equal(s.motion.enabled,false);assert.equal(s.mouse.dragging,false);
+  const s=(await state()).state;assert.equal(s.running,false);assert.equal(s.sensorSessions,0);assert.equal(s.motion.enabled,false);assert.equal(s.mouse.dragging,false);assert.deepEqual(s.keyboard.held,[]);
  });
  await check('公开姿态示例可在项目内启动并接收鼠标姿态',async()=>{
   const p=await call('aiui_project_import',{directory:path.resolve(root,'examples/motion-lab')});report.projectRevision=p.revision;

@@ -1,3 +1,4 @@
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -29,7 +30,8 @@ await service.jobs.save();
 let finishActive;
 const active = service.jobs.start('pack', project.id, ({ progress }) => new Promise(resolve => { finishActive = resolve; progress('等待验证完成'); }));
 const activePromise = service.jobs.items.find(job => job.id === active.id).promise;
-const mcp = new Client({ name: 'log-cleanup-qa', version: '1.0.0' });
+const mcp = new Client({ name: 'log-cleanup-qa', version: '1.0.0' }, {capabilities:{elicitation:{form:{}}}});
+mcp.setRequestHandler(ElicitRequestSchema, async () => ({action:'accept',content:{decision:'仅允许本次'}}));
 const report = { home, appRoot, checks: [], errors: [] };
 let app, writer, closed = false;
 async function tool(name, args = {}) {

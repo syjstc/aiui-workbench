@@ -32,6 +32,13 @@ Use `camera_fixture` with a known local image for repeatable frames. `camera_sou
 
 For temporary AI-assisted automation, read [simulator-ai.md](simulator-ai.md). Unsupported image input, speech/audio, hardware-only services or unavailable AI workers require an honest device-test handoff. Keep unrelated static and input tests moving. If the workflow supports it, use `verification={mode:"device",reason:"<specific missing capability and device test plan>"}` on the same workflow. Do not claim a feature passed because a canned response or text-only substitute was returned.
 
+## Temporary device tests
+
+1. Record the device serial and inventory before installing. Use `aiui_glasses_aiui_apps` with `includeCatalog=false` for development AIX and `aiui_glasses_apps` for APK. Give each temporary probe an unused Agent ID or package name. Record the exact IDs, install receipts, versions, available checksums and paths you create. Never overwrite the main build for a disposable test.
+2. On success, failure or cancellation, save measurements and evidence locally. Stop only your own test instances and wait for outstanding writes. Check for partial installs even when a job failed. Recheck the same device and identity against your records. Never infer ownership from a label or a list difference alone. Preserve user trials, pre-existing installs, saves, other sessions and anything still in use.
+3. Follow explicit user authorization, including an existing cleanup instruction for this scope. For a verified, removable development AIX, use `aiui_glasses_aiui_uninstall` with matching `agentId` and `confirmAgentId` and the temporary project's `projectId` when available. For a new probe APK use `aiui_glasses_app_action` with `action=uninstall` and matching `packageName` and `confirmPackage`. Never clear app data. Remove only your own exact temporary file paths. Detach disposable Workshop projects after preserving results, keeping the source.
+4. Wait for jobs with `aiui_job_wait`. Re-list packages and files on the same glasses and confirm absence before reporting cleanup. If offline, unauthorized, replaced, in use or ambiguous, leave the item alone and report its ID or path and reason. Recheck ownership before retrying on reconnect.
+
 ## Recover without losing the project
 
 Read the returned diagnostic and recovery owner. Fix AI-owned source/runtime failures and rerun current evidence; describe the exact device connection/authorization step for user-owned blockers. Resume the same project and workflow. Source or toolchain changes invalidate earlier tests/builds. Do not reinstall tools merely because the connection is slow, or mark a diagnostic resolved before verification.

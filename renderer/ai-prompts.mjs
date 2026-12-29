@@ -11,21 +11,22 @@ export function buildAiPrompt({idea='',intent,project,flow,features,locale='zh-C
   const text=String(idea).trim();
   const lines=[requests[language][purpose]||requests[language][project?'refine':'create']];
   if(text)lines.push(text);
-  lines.push(en?'First read the live MCP tools and aiui_context_get, including the official aiui-dev and complementary Workshop workflow guide. Use only supported tools and parameters; runtime/CLI versions do not identify the Workshop service. If workflow/file/diagnostic tools below are unavailable, use the actual context → project create/import → your coding tools → preview test → project build flow, and its returned errors. Do not call missing methods.':'先读取 MCP 的真实工具清单及 aiui_context_get，遵循官方 aiui-dev 和工坊补充流程。只调用已提供的方法与参数，不根据 runtime/CLI 版本判断工坊能力。下述流程、源码或诊断工具不存在时，改用真实的上下文→项目创建/导入→编码工具→预览测试→检查打包流程，并读取其返回错误，不调用缺失的方法。');
+  lines.push(en?'Use live Workshop MCP tools and the project’s pinned AIUI references. Call aiui_context_get when project context is missing.':'使用当前工坊 MCP 和项目绑定的 AIUI 规范。缺少项目上下文时调用 aiui_context_get。');
   if(features?.workflow===false){
     if(project?.id)lines.push(en?`Continue projectId=${JSON.stringify(project.id)} without creating a duplicate.`:`继续 projectId=${JSON.stringify(project.id)}，不要重复创建项目。`);
     lines.push(en?'Use the current official guidance and available preview/build tools. Report user actions clearly and resume the same project.':'按当前官方规范和实际可用的预览、打包工具执行；明确告知需要用户处理的操作，完成后继续同一项目。');
     return lines.join('\n\n');
   }
+  lines.push(en?'Reuse the project context returned by aiui_workflow_start.':'复用 aiui_workflow_start 返回的项目上下文。');
   if(project?.id){
     lines.push(en?`Existing project: ${JSON.stringify(project.name)}; projectId=${JSON.stringify(project.id)}. Continue in this project; do not create a duplicate.`:`现有项目：${JSON.stringify(project.name)}；projectId=${JSON.stringify(project.id)}。请在这个项目中继续，不要重复创建项目。`);
-    lines.push(current?(en?`Continue workflowId=${JSON.stringify(current.id)}. Read aiui_workflow_get and aiui_context_get first; keep its existing assertions.`:`继续 workflowId=${JSON.stringify(current.id)}。先读取 aiui_workflow_get 和 aiui_context_get，保留已有的验收断言。`):(en?'Read aiui_context_get and aiui_workflow_get for this projectId. Reuse an existing workflow; if none exists, call aiui_workflow_start with this projectId.':'先读取此项目的 aiui_context_get 和 aiui_workflow_get。已有制作任务时复用；没有时调用 aiui_workflow_start 并传入上述 projectId。'));
+    lines.push(current?(en?`Continue workflowId=${JSON.stringify(current.id)}. Read aiui_workflow_get and keep the existing assertions.`:`继续 workflowId=${JSON.stringify(current.id)}。读取 aiui_workflow_get 并保留已有的验收断言。`):(en?'Check aiui_workflow_get for this project. Reuse an existing workflow, or call aiui_workflow_start with this projectId.':'用 aiui_workflow_get 检查任务。复用已有任务，或用上述 projectId 调用 aiui_workflow_start。'));
   }else lines.push(en?'Use AIUI Workshop. Read its current tools and official guidance, then use aiui_workflow_start to prepare the project and folder automatically.':'使用 AIUI 工坊，先读取当前工具和官方规范，再用 aiui_workflow_start 自动准备项目和目录。');
   if(purpose==='install'&&current?.target==='package')lines.push(en?'The current workflow targets package only. To install, use aiui_environment_check, aiui_device_deploy, aiui_device_launch and the device screenshot/log tools on this existing project. Do not treat package workflow completion as device installation.':'当前任务 target=package，仅完成打包。此次安装请对现有项目使用 aiui_environment_check、aiui_device_deploy、aiui_device_launch 及真机截图/日志工具，不要把打包任务完成当作已经安装。');
   if(purpose==='validate')lines.push(en?'Use aiui_preview_test with explicit application-behavior assertions and inspect its real screenshot, then use aiui_project_build. This request covers verification and packaging; stop after returning the evidence and package location. Read aiui_diagnostics_get if blocked.':'本次用 aiui_preview_test 验证实际应用行为断言并检查真实截图，再用 aiui_project_build 检查打包。完成验证和打包后，返回证据与文件位置即可。遇到阻塞读取 aiui_diagnostics_get。');
   else if(purpose==='install'&&current?.target==='package')lines.push(en?'Check that source, previous verification and package refer to the current revision. Reverify and rebuild if stale, then complete the device steps above. Read aiui_diagnostics_get if blocked.':'核对源码、已有验证和安装包是否对应当前版本，证据失效时重新验证打包，再完成上述真机步骤。遇到阻塞读取 aiui_diagnostics_get。');
   else lines.push(en?'Read and edit actual source through aiui_project_files with expectedRevision, or use your coding tools. Verify explicit application behaviors and inspect real screenshots before building. Continue the same workflow with aiui_workflow_continue; read aiui_diagnostics_get when blocked.':'通过 aiui_project_files 读取并按 expectedRevision 修改真实源码，也可用自己的编码工具。用实际应用行为断言验证并检查真实截图，然后检查打包；通过 aiui_workflow_continue 继续同一任务。遇到阻塞读取 aiui_diagnostics_get。');
-  lines.push(deviceConnectionPrompt(language));
+  if(purpose==='install')lines.push(deviceConnectionPrompt(language));
   lines.push(en?'Distinguish simulator, device and worn acceptance. Publishing and formal submission require my confirmation.':'区分模拟、真机和佩戴验收；发布和正式提审需由我确认。');
   return lines.join('\n\n');
 }

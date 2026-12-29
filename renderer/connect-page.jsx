@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, Check, Copy, Download, Glasses, Monitor, Plug, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowRight, BookOpen, Check, Copy, Download, Glasses, Monitor, NotebookPen, Plug, RefreshCw, Sparkles } from 'lucide-react';
 import { getLocale, t } from './i18n.jsx';
 import { CodeBlock } from './code-block.jsx';
 import { McpCapabilities } from './mcp-capabilities.jsx';
 import { readIdeaDraft, saveIdeaDraft } from './ai-prompts.mjs';
 import { buildConnectionPrompt, connectionReady } from './ai-connection.mjs';
 import { SkillLibrary } from './skill-library.jsx';
+import { LocalLessons } from './local-lessons.jsx';
 import { StatusLabel } from './status-label.jsx';
 import './ai-panels.css';
 import './connect-page.css';
@@ -56,8 +57,10 @@ export function ConnectPage({ state, serviceError, project, copyConfig, notify, 
     <nav className="workspace-tabs ai-tools-tabs" aria-label={t('AI 工具')}>
       <button type="button" aria-current={section === 'connect' ? 'page' : undefined} onClick={() => setSection('connect')}><Plug size={16}/>{t('连接')}</button>
       <button type="button" aria-current={section === 'skills' ? 'page' : undefined} onClick={() => setSection('skills')}><BookOpen size={16}/>{t('Skill 库')}</button>
+      <button type="button" aria-current={section === 'lessons' ? 'page' : undefined} onClick={() => setSection('lessons')}><NotebookPen size={16}/>{t('本机经验')}</button>
     </nav>
-    {section === 'skills' ? <SkillLibrary api={api} project={project} knowledgeRevision={state?.knowledge?.revision} notify={notify}/> : <>
+    {section === 'lessons' ? <LocalLessons api={api} projects={state?.projects} project={project} revision={state?.localLessonsRevision}/>
+      : section === 'skills' ? <SkillLibrary api={api} project={project} knowledgeRevision={state?.knowledge?.revision} notify={notify}/> : <>
       <div className="ai-connect-grid">
         <section className="panel ai-connect-command">
           <h2>{t('复制连接指令，发给 AI')}</h2>

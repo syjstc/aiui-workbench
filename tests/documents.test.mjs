@@ -30,6 +30,7 @@ test('guide, API, relative, absolute and GitHub links retain the current snapsho
     ['/AIUI/guide/basic-ai-tts', 'documentation/0-guide/basic/ai/tts.md'],
     ['/AIUI/api/ai-language-model#使用工具-tools', 'documentation/3-api/ai/language-model.md'],
     ['https://js.rokid.com/AIUI/guide/basic-ai-tts', 'documentation/0-guide/basic/ai/tts.md'],
+    ['https://open.rokid.com/aiui/cloud/overview?lang=zh-CN', 'documentation/5-cloud/overview.md'],
     ['//yodaos-project.github.io/AIUI/components/view', 'documentation/2-components/view.md'],
     ['https://github.com/yodaos-project/AIUI/blob/main/documentation/0-guide/basic/ai/tts.md', 'documentation/0-guide/basic/ai/tts.md'],
     ['https://raw.githubusercontent.com/jsar-project/AIUI/main/documentation/0-guide/basic/ai/tts.md', 'documentation/0-guide/basic/ai/tts.md'],

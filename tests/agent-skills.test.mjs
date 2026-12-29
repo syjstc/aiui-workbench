@@ -20,6 +20,33 @@ async function fixture(t){
 }
 const options={globalRoots:[]};
 
+test('temporary glasses cleanup reaches AI before deployment and keeps removal scoped', async t => {
+  const {root}=await fixture(t);
+  const w=await new Workbench(path.join(root,'cleanup-service')).init();
+  t.after(()=>w.close());
+  w.skillHome=path.join(root,'skills');
+  w.skillOptions={globalRoots:[]};
+  const catalog=toolCatalog();
+  const context=await w.call('aiui_context_get',{},'MCP');
+  for(const guidance of [catalog.instructions, context.instruction]){
+    assert.match(guidance,/安装前清单/);
+    assert.match(guidance,/失败或取消.*授权.*复查本轮新增.*保留主包.*存档/);
+    assert.match(guidance,/列明残留/);
+  }
+  for(const name of ['aiui_device_deploy','aiui_glasses_install','aiui_workflow_continue']){
+    assert.match(catalog.tools.find(tool=>tool.name===name).description,/临时包.*独立身份.*按授权卸载本轮新增.*复查/);
+  }
+  const read=async path=>(await w.call('aiui_skill_read',{path},'MCP')).content;
+  assert.match(await read('SKILL.md'),/references\/verification.md#temporary-device-tests/);
+  assert.match(await read('references/optimization.md'),/verification.md#temporary-device-tests/);
+  const checklist=await read('references/verification.md');
+  assert.match(checklist,/## Temporary device tests/);
+  for(const tool of ['aiui_glasses_aiui_apps','aiui_glasses_aiui_uninstall','aiui_glasses_apps','aiui_glasses_app_action','aiui_job_wait']){
+    assert.ok(checklist.includes(tool),tool);
+  }
+  assert.doesNotMatch(legacyToolCatalog('0.2.0',{}).instructions,/临时包/);
+});
+
 test('missing official skill is installed byte-for-byte with references, separately from the workflow skill',async t=>{
   const {knowledge,project}=await fixture(t),first=await ensureAgentSkills(project,knowledge,options);
   const bundles=officialSkillBundles(await knowledge.index());
@@ -93,7 +120,15 @@ test('copied configuration, failed calls, CLI and discovery do not verify an ext
   for(const actor of ['desktop','CLI','MCP-discovery'])await w.call('aiui_context_get',{},actor);
   await w.call('aiui_mcp_config',{},'MCP');await assert.rejects(w.call('aiui_context_get',{projectId:'absent'},'MCP'));
   assert.equal(w.status().aiConnection.verifiedThisSession,false);
-  const context=await w.call('aiui_context_get',{},'MCP');assert.equal(context.connection.verifiedThisSession,true);assert.equal(context.serviceVersion,w.status().version);assert.equal(context.availableTools.length,toolCatalog().tools.length);assert.equal(context.workflowSkill.sha256,(await workflowSkill()).sha256);
+  const context=await w.call('aiui_context_get',{},'MCP');
+  assert.equal(context.connection.verifiedThisSession,true);
+  assert.equal(context.serviceVersion,w.status().version);
+  assert.equal(context.workflowSkill.content,undefined);
+  assert.equal(context.officialSkill.content,undefined);
+  const full=await w.call('aiui_context_get',{detail:'full'},'MCP');
+  assert.equal(full.availableTools.length,toolCatalog().tools.length);
+  assert.equal(full.workflowSkill.sha256,(await workflowSkill()).sha256);
+  assert.ok(JSON.stringify(context).length < JSON.stringify(full).length / 3);
   const reopened=await new AiConnection(w.home,toolCatalog()).init();assert.equal(reopened.status().verifiedThisSession,false);assert.ok(reopened.status().verifiedAt);
 });
 

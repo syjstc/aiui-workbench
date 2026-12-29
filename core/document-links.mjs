@@ -13,7 +13,9 @@ export function documentLink(href, from = '') {
   if (pathname.includes('\\') || pathname.includes('\0')) return null;
   if (url.origin !== localOrigin) {
     if (url.protocol !== 'https:') return null;
-    if (officialHosts.has(url.hostname) && /^\/AIUI(?:\/|$)/.test(pathname)) {
+    if (url.hostname === 'open.rokid.com' && /^\/aiui(?:\/|$)/.test(pathname)) {
+      pathname = pathname.replace(/^\/aiui/, '/AIUI');
+    } else if (officialHosts.has(url.hostname) && /^\/AIUI(?:\/|$)/.test(pathname)) {
       // The public site uses slugs, while the snapshot retains repository paths.
     } else {
       const github = url.hostname === 'github.com' && pathname.match(/^\/(?:yodaos-project|jsar-project)\/AIUI\/(?:blob|tree)\/(?:main|master|[a-f0-9]{40})\/(.+)$/);

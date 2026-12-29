@@ -1,7 +1,22 @@
 import { AiuiCatalog, aiuiIcon } from './aiui-catalog.mjs';
 const PACKAGE_DIRECTORY = '/sdcard/aiui/package';
 const MANIFEST = PACKAGE_DIRECTORY + '/developer_manifest.json';
-const developerId = value => typeof value === 'string' && /^develop\.rokid\.[A-Za-z0-9][A-Za-z0-9._-]{0,220}$/.test(value);
+export const developerId = value => typeof value === 'string' && /^develop\.rokid\.[A-Za-z0-9][A-Za-z0-9._-]{0,220}$/.test(value);
+
+// Local projects store either the full developer id or the short suffix.
+export function developmentAgentId(agentId) {
+  if (typeof agentId !== 'string' || !agentId) return '';
+  return agentId.startsWith('develop.rokid.') ? agentId : 'develop.rokid.agent.' + agentId;
+}
+
+// Installation is an identity match. Display names can collide, and an
+// unverified or duplicate package cannot authorize removal.
+export function installedAppForProject(apps, project) {
+  const agentId = developmentAgentId(project?.agentId);
+  if (!developerId(agentId) || !Array.isArray(apps)) return null;
+  const matches = apps.filter(app => app && app.removable === true && app.source === 'developer' && app.agentId === agentId);
+  return matches.length === 1 ? matches[0] : null;
+}
 
 // Match the official CLI's developer inventory. Removal also requires a
 // unique manifest identity that agrees exactly with the installed filename.
@@ -13,7 +28,7 @@ export function installedAiuiApps(entries, manifest, projects = []) {
     const item = matches.length === 1 ? matches[0] : {};
     const verified = developerId(item.agentId) && file.name === item.agentId + '.aix'
       && metadata.filter(other => other.agentId === item.agentId).length === 1;
-    const project = verified && projects.find(project => (project.agentId?.startsWith('develop.rokid.') ? project.agentId : 'develop.rokid.agent.' + project.agentId) === item.agentId);
+    const project = verified && projects.find(candidate => developmentAgentId(candidate.agentId) === item.agentId);
     return { agentId: typeof item.agentId === 'string' ? item.agentId : null, name: typeof item.agentName === 'string' && item.agentName || file.name.slice(0, -4),
       version: typeof item.nativeVersion === 'string' ? item.nativeVersion : '', engine: typeof item.inkVersion === 'string' ? item.inkVersion : '',
       fileName: file.name, bytes: file.bytes, modifiedAt: file.modifiedAt, kind: 'aiui', source: verified ? 'developer' : 'unverified', removable: !!verified,
@@ -39,9 +54,10 @@ export class AiuiApps {
     const catalog=includeCatalog?await this.catalog.read(serial, refresh).catch(error=>({apps:[],sources:[{source:'store',status:'unavailable',readOnly:true,count:null,error:error.message}]})):{apps:[],sources:[]};
     return { serial, checkedAt: new Date().toISOString(), kind: 'aiui', scope:includeCatalog?'visible-catalog':'developer', apps:[...apps,...catalog.apps], sources:[{source:'developer',status:developerError?'unavailable':'available',readOnly:false,count:developerError?null:apps.length,...(developerError?{error:developerError}:{})},...catalog.sources] };
   }
-  async uninstall({ serial, agentId, confirmAgentId }, { signal, progress = () => {} } = {}) {
+  async uninstall({ serial, agentId, confirmAgentId, projectId }, { signal, progress = () => {} } = {}) {
     if (!developerId(agentId)) throw new Error('请选择有效的 AIUI 开发应用身份');
     if (confirmAgentId !== agentId) throw new Error('请确认要卸载的 AIUI 开发应用身份');
+    if (projectId != null && developmentAgentId(this.projects.get(projectId).agentId) !== agentId) throw new Error('只能卸载与当前项目身份一致的已安装版本');
     return this.glasses.exclusive(serial, async () => {
       const app = (await this.list({ serial,includeCatalog:false })).apps.find(app => app.agentId === agentId);
       if (!app?.removable) throw new Error('应用已移除或身份未核实，请刷新列表');

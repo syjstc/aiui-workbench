@@ -114,7 +114,6 @@ html[lang="en"] .workspace-sidebar .nav-item>.status-label { grid-column: 2; mar
 .project-console>summary small { color: var(--muted); }
 .console-actions { display: flex; justify-content: flex-end; padding: 8px 16px; border-top: 1px solid var(--border); }
 .project-console .console-entries { padding: 6px 16px 14px; }
-.device-workspace-tabs { margin-bottom: 20px; }
 .glasses-root-heading { margin-bottom: 10px; }
 .device-panel .device-workflow-single { grid-template-columns: 1fr; }
 .device-workflow-single .device-install { border-left: 0; padding-left: 0; }

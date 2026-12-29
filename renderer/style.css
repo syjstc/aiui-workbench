@@ -88,6 +88,8 @@ html[lang=en] .simulation-controls .control-tabs button{font-size:11px;gap:4px}
 .button:hover{background:var(--soft);border-color:var(--border-hover);color:var(--ink)}
 .button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .button.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.button.danger{color:var(--danger);border-color:var(--danger-border);background:var(--surface)}
+.button.danger:hover:not(:disabled){color:var(--danger);border-color:var(--danger-border);background:var(--danger-soft)}
 .button.full{width:100%}
 .button-row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
 .button kbd{margin-left:auto}
@@ -436,6 +438,14 @@ html[lang=en] .simulation-controls .control-tabs button{font-size:11px;gap:4px}
 
 /* Connection status first; diagnostics stay behind a disclosure. */
 .device-panel{padding:30px;max-width:1200px}
+.device-panel.embedded{padding:0}
+.connection-dialog{border:1px solid var(--border);border-radius:14px;padding:26px 28px;width:min(980px,calc(100% - 60px));max-height:calc(100vh - 60px);overflow:auto;color:var(--ink);background:var(--surface);box-shadow:0 20px 80px var(--shadow)}
+.connection-dialog::backdrop{background:var(--overlay)}
+.connection-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:22px;padding-right:34px}
+.connection-dialog-header h2{font-size:19px;margin:0}
+.connection-dialog-header p{font-size:12px;line-height:1.8;color:var(--muted);margin-top:6px}
+.connection-dialog .device-panel{padding:0}
+.connection-dialog .device-status-top{margin-bottom:22px}
 .device-status-top{display:flex;align-items:center;gap:18px;margin-bottom:30px}
 .device-status-icon{width:64px;height:64px;display:grid;place-items:center;flex-shrink:0;background:var(--soft);color:var(--secondary);border:1px solid var(--border);border-radius:16px}
 .device-status-icon.warning{color:var(--warning);background:var(--soft);border-color:var(--border)}
@@ -461,6 +471,12 @@ html[lang=en] .simulation-controls .control-tabs button{font-size:11px;gap:4px}
 .selected-device strong{display:block;font-size:14px;font-weight:500;color:var(--ink);overflow-wrap:anywhere}
 .selected-device span{display:block;font-size:11px;margin-top:7px;color:var(--secondary)}
 .device-hint,.device-no-project p{font-size:12px;color:var(--secondary);line-height:1.8;margin:12px 0 0}
+.device-uninstall-dialog{width:min(460px,calc(100vw - 48px));padding:26px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--ink)}
+.device-uninstall-dialog::backdrop{background:var(--overlay)}
+.device-uninstall-dialog h2{font-size:18px;margin:0}
+.device-uninstall-dialog p{font-size:13px;color:var(--secondary);line-height:1.8;margin:12px 0}
+.device-uninstall-dialog code{display:block;background:var(--soft);border:1px solid var(--border);border-radius:8px;padding:12px;font-size:12px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.device-uninstall-dialog .button-row{justify-content:flex-end;margin-top:22px}
 .device-no-project .button{margin-top:15px}
 .connection-help,.device-details{border-top:1px solid var(--border);padding:0}
 .connection-help summary,.device-details summary{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--secondary);padding:16px 0;font-size:12px;list-style:none}

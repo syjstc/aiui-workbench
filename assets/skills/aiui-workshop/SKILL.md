@@ -1,61 +1,35 @@
 ---
 name: aiui-workshop
-description: Connect to AIUI Workshop, recover an unavailable or outdated Workshop service or missing MCP connection, and coordinate source editing, preview evidence, builds, glasses installation and blocked-task recovery. Use with the official aiui-dev skill when a user asks Workshop to make or improve an app for Rokid glasses.
+description: Use AIUI Workshop MCP for project development, preview, AIX builds, glasses debugging, and local lessons. Read only the official AIUI contracts and Workshop references relevant to the task.
 ---
 
-# AIUI Workshop workflow
+# AIUI Workshop
 
-This skill supplements the official `aiui-dev` skill. The official skill and its referenced delivery checklist own application syntax, components, runtime APIs, design rules and validation requirements. Do not copy or replace those rules here. Read `aiui_context_get` for the project's pinned official revision, then read the relevant references with `aiui_docs_read`. Preserve the user's project instructions and authorization.
+This skill supplements the official `aiui-dev` contracts with Workshop tools.
 
-## Discover before acting
+Use the running service's `tools/list` and prefer its task-specific MCP tools for repeatable work. The bundled Workshop CLI can use the same data directory when MCP is unavailable. Use official AIX CLI or ADB for operations the current Workshop does not cover. The service, runtime, and CLI have separate versions.
 
-If the Workshop service is unavailable, first explain that the user should open **AIUI Workshop** and retry. If it is already open but unresponsive, ask the user to restart it, then refresh the MCP connection. If the service is older, its launcher is missing, or required tools still do not appear, direct the user to Workshop's update controls or the current official release, reopen the updated app and refresh the AI connection (or start a new chat if that client caches tools). Do not assume a timeout means an update is required: distinguish not-open, disconnected, busy and outdated states using the evidence available. Use the startup diagnostic/retry tools if exposed. Preserve the request and project/workflow identities; continue after recovery without recreating the project or endlessly repeating failed calls.
+## User confirmation
 
-Before setup, check your loaded AIUI skills, including plugin-provided copies. Report their names through `existingSkills` when the tool supports them to avoid duplicate installation.
+For risky MCP operations, including test package removal, the user must approve the specific target in the MCP client form. Matching an ID or package name alone cannot grant consent. If the request is cancelled or fails, stop. For `confirmation_required`, show the target and consequences and let the user use Workshop or a form-capable client. Never retry automatically or bypass the prompt via CLI, ADB or another channel.
 
-Installation makes skills available for later use. Start development with the pinned `aiui-dev`. When a task reaches a specialty, use the matching version already loaded or read its `path` and `revision` from `officialSkills` via `aiui_docs_read`. `aiui-debug` covers failure diagnosis, `aiui-cloud-apis` covers the app's built-in `open` module, and `aiui-cloud-integration` covers server integration.
+## Develop and verify
 
-## Load optimization guidance when it can change a decision
+- Reuse the current project, workflow, and valid evidence. `aiui_workflow_start` already returns project context. Use `aiui_context_get` when context is missing, and `setup=true` on first connection if supported. Pass the names of Skills already loaded in the client.
+- Use the project's `officialSkills` paths and revisions with `aiui_docs_read`. Read matching `aiui-dev` references and the delivery checklist for application work. Use `aiui-debug` for unresolved issues, `aiui-optimize` for AIX size, `aiui-cloud-apis` for the app's `open` module, and `aiui-cloud-integration` for server integration. Follow the official contracts and the project's own instructions.
+- Use `aiui_preview_test` for interaction assertions and `aiui_project_build` for checked AIX builds. `aiui_workflow_continue` can combine these and use authorized device stages. Wait only for running jobs. Use `aiui_aix_audit` to inspect an actual package and review candidates before changing assets.
+- Prefer `aiui_environment_check`, `aiui_device_deploy`, `aiui_device_launch`, and `aiui_glasses_logs` or `aiui_glasses_screenshot` to assemble device evidence. Inspect the returned recovery instructions and resume the same workflow. Installation, device display, worn behavior, and formal submission require their corresponding evidence and authorization.
 
-- Before choosing or exporting substantial image or audio assets, or when reducing package size, read official `aiui-optimize` for the AIX budget and [asset optimization](references/asset-optimization.md) for a repeatable media workflow.
-- Before designing an animated game scene or adding continuous input, use the early design section in [game performance](references/optimization.md). Use the profiling section for slow startup, frame drops or input stalls. See the official `aiui-dev` API reference for the specific runtime capability in use.
-- For a small UI or logic edit, use the relevant development reference. Open specialists and supporting references when the work reaches their topic.
+## Clean up temporary device tests
 
-Context checks managed global and inherited copies even when reported in `existingSkills`. Workshop updates intact managed copies and verified original snapshots, including supporting references; user edits and linked folders are preserved. Use the current inline guide immediately if a client's cached skill is older. Do not repeatedly reinstall or reread all context. Official project rules stay pinned to that project's revision; global copies follow the current official snapshot.
+Before a benchmark, diagnostic or other special test, record the target glasses and existing installs. Give probes separate, unused identities. On completion, failure or cancellation, save evidence and promptly remove only this run's temporary AIX, APK and files under the user's authorization. Honor standing cleanup instructions. Verify removal on the same glasses and report leftovers. Protect the main build, requested trials, existing apps, saves and other sessions. Follow the [device cleanup checklist](references/verification.md#temporary-device-tests).
 
-Read the connected service's current tools/list and `aiui_context_get`. The Workshop service version is separate from the Ink runtime and CLI versions. Call only tools and parameters present in the live catalog. An old conversation may retain obsolete tools: request a connection refresh or a new conversation when the host does not refresh its tool list. Do not invent tools or tell a beginner to install development dependencies.
+## Learn from completed work
 
-If MCP is unavailable, explain how to open Workshop's **Connect AI tools** page, add its configuration in the AI client's MCP settings and run the connection check. A copied configuration does not prove a working connection. Keep the user's idea and continue after connection succeeds.
+For a returned `lessonOpportunity`, check the failed operation and the successful retest. When they establish a reusable fix, summarize it with a short trigger, action, keywords, and verification boundary. Save it through `aiui_local_lessons` with the same project and the returned workflow and diagnostic IDs in `recovery`. For user-confirmed general preferences, use global scope. Keep project-specific lessons scoped, and keep credentials, private source, and raw evidence in their original local locations. Users can review, edit, or delete saved notes in **Connect AI tools → Local lessons**.
 
-## Continue the same project
+## Open only the relevant reference
 
-Use an existing projectId and workflowId when supplied. With workflow tools available, start or resume that workflow, implement the actual application, then continue with explicit application-behavior assertions. Read source before editing; use expectedRevision with the project file tool, or use the host's coding tools and preserve concurrent edits.
-
-For services without workflow tools, use the available project creation/import, coding, preview-test and build tools in order. Follow their live schemas; stop and explain an unavailable prerequisite instead of calling missing methods. Do not create a second project to recover an interrupted task.
-
-## Execute and recover
-
-Let Workshop execute preview interactions, assertions, screenshots, logs and builds. Inspect the evidence and follow the official delivery checklist. Wait only for jobs whose status is running. New source or toolchains invalidate old evidence.
-
-When blocked, read the returned diagnostic or recovery instructions. Fix AI-owned problems, then retry the same task. For user-owned steps, state the blocker, the exact UI action (for example enabling glasses ADB or allowing debugging), and how to continue. Avoid dumping raw logs or repeatedly retrying an unresolved prerequisite.
-
-When glasses are missing, unauthorized or offline, explain the observed state and the next action while continuing work that can proceed. Read `devices[].adbAccess` and returned `deviceDiagnostic`/`recovery`, then use `aiui_connection_guide` for localized steps and example screenshots. The Rokid App ADB switch has its own verified state and recovery in [Connecting and using glasses](references/connection.md). Resume the same workflow after connection.
-
-Use attached `sharedDiagnostics` when present. Match projectId and workflowId, and confirm the owner of unassigned issues. Reading marks them read; resolve after verifying the fix. For remaining unread items, use `aiui_diagnostics_get` with the same scope and `read=false`. Use diagnosticId for targeted lookup.
-
-Report static checks, simulator execution and actual device/worn acceptance separately, as required by the official checklist. Respect the user's requested scope; installing, uploading or publishing is not implied by a request to validate a package. Formal store submission uses Workshop's existing user-confirmation flow.
-
-## Reuse local lessons
-
-When `aiui_local_lessons` is available, use the relevant hints returned by context or search by symptom and project. Treat saved notes as prior evidence; check the current request, official docs and environment before applying a fix. After a reproduced fix or an explicit reusable preference, save one short trigger, action and verification boundary. Use the project ID for project-specific findings, or omit it for the user's reusable local preferences. Update an existing entry when evidence changes. Keep credentials, raw logs and project source out of the notes, and keep private details out of shared skills and feedback. Ask the user before forgetting an entry unless they already requested it.
-
-## Common workflows
-
-For feedback, use `aiui_feedback_prepare` only for a diagnosed Workshop defect or a suggestion explicitly raised by the user, when present in the live catalog. As the external MCP assistant, you supply the draft text; Workshop applies deterministic local redaction and formatting without calling an AI model. Users can also fill in the feedback form directly without connecting AI. Ordinary application bugs, missing device authorization and transient failures stay in the current development workflow. Supply a minimal report, reuse an existing draft, and let the user review and submit it from **Feedback & suggestions**. The target is the saved update-source repository. Do not automatically publish diagnostics, repeatedly create reports, or use external GitHub tools to bypass this flow. Read issue receipts with `aiui_feedback_status`; an unknown write result requires reconciliation, not replay.
-
-Read only the reference relevant to the request, from the installed skill folder or `aiui_skill_read` if local files are unavailable:
-
-- [Common issues](references/project-lessons.md): input, lifecycle, entry routes, services, assertions and media troubleshooting.
-- [Verification and recovery](references/verification.md): discrete temple input, 3DoF direction, camera, recording, source changes and device handoff.
-- [Connecting and using glasses](references/connection.md): first connection, helper APK installation through Rokid AI, pairing codes and QR codes, screenshots and phone remote control.
-- [AI-assisted simulator verification](references/simulator-ai.md): temporary event handoff to the active AI during automation. Ordinary simulator users test AI features on glasses. This does not start an AI process or wake an idle chat.
+- [Connection and recovery](references/connection.md) for setup, phone authorization, or wireless and wired debugging. Prefer actual `deviceDiagnostic` and `aiui_connection_guide`. For an unavailable service, check whether Workshop is open or responsive before asking the user to restart or update it.
+- [Verification](references/verification.md) for repeatable interaction and device evidence, and [simulated AI](references/simulator-ai.md) for temporary automation handoff.
+- [Common issues](references/project-lessons.md) for runtime failures, [asset optimization](references/asset-optimization.md) before choosing substantial media, and [game performance](references/optimization.md) for real-time scenes.

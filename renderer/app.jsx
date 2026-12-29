@@ -9,7 +9,7 @@ import {createRoot} from 'react-dom/client';
 import {SdkPage} from './sdk-page.jsx';
 import {BeginnerGuide} from './beginner-guide.jsx';
 import {KnowledgePage} from './knowledge-page.jsx';
-import {DevicePanel} from './device-panel.jsx';
+import {ConnectionDialog, DevicePanel} from './device-panel.jsx';
 import {GlassesToolsPage} from './glasses-tools.jsx';
 import {useDeviceDiscovery} from './use-device-discovery.js';
 import {JobHistory} from './job-history.jsx';
@@ -47,7 +47,7 @@ const workspaceTools=[
 ];
 const workspaceHelp=[['guide', HelpCircle, '新手指南'], ['feedback', MessageSquare, '反馈与建议'], ['settings', Settings2, '设置']];
 const isProjectView=view=>projectViews.some(([key])=>key===view);
-const titleFor=view=>[...workspaceTools,...workspaceHelp].find(([key])=>key===view)?.[2] || (view==='glasses'?'眼镜工具':'我的项目');
+const titleFor=view=>[...workspaceTools,...workspaceHelp].find(([key])=>key===view)?.[2] || '我的项目';
 function sdkStatus(sdk) {
  const id='workspace-sdk-status';
  if(sdk?.operation||sdk?.checking)return <StatusLabel id={id} tone="working">{t(sdk.operation?'处理中':'检查中')}</StatusLabel>;
@@ -76,7 +76,21 @@ function App(){
  useEffect(()=>{const close=event=>{if(!event.target.closest('.project-actions'))setProjectMenu(null);};document.addEventListener('pointerdown',close);return()=>document.removeEventListener('pointerdown',close);},[]);
  useEffect(()=>{if(api.kind==='web'||!api.updates)return;let mounted=true;const poll=()=>api.updates('status').then(value=>{if(mounted)setAppUpdates(value);}).catch(()=>{});poll();const timer=setInterval(poll,2000);return()=>{mounted=false;clearInterval(timer);};},[]);
  const[deletingJobs,setDeletingJobs]=useState(false),[clearingPreview,setClearingPreview]=useState(null);
- const discovery=useDeviceDiscovery(api,['devices','guide','glasses','install'].includes(view)),environment=discovery.environment;
+ const discovery=useDeviceDiscovery(api,['devices','guide','install'].includes(view)),environment=discovery.environment;
+ // The section has a single entry instead of tabs: glasses that are already
+ // connected open the tools, anything else keeps the connection steps. The
+ // choice is made once per visit, as soon as the connection state is known, so
+ // a pairing flow in progress is never torn down by its own success.
+ const glassesConnected=!!environment?.adb&&!discovery.error&&(environment.devices||[]).some(d=>d.status==='device');
+ const[devicesMode,setDevicesMode]=useState('connect'),[connecting,setConnecting]=useState(false);
+ const modeDecided=useRef(false),wasConnected=useRef(glassesConnected);
+ useEffect(()=>{
+  if(view!=='devices'){modeDecided.current=false;setConnecting(false);return;}
+  if(modeDecided.current||(!environment&&!discovery.error))return;
+  modeDecided.current=true;
+  setDevicesMode(glassesConnected?'tools':'connect');
+ },[view,environment,discovery.error,glassesConnected]);
+ useEffect(()=>{if(glassesConnected&&!wasConnected.current){setConnecting(false);if(view==='devices'&&modeDecided.current)setDevicesMode('tools');}wasConnected.current=glassesConnected;},[glassesConnected]);
  const contentRef=useRef(),projectContentRef=useRef();
  useEffect(()=>{if(contentRef.current)contentRef.current.scrollTop=0;},[view,selected]);
  const toastTimer=useRef(), lastRequest=useRef(Date.now()), stateRequest=useRef(0);
@@ -179,7 +193,7 @@ function App(){
   if(state&&previewRequest&&!projects.some(p=>p.id===previewRequest.projectId))setPreview(null);
  },[state,view,selected,workspace,previewRequest]);
  function navItem([key,Icon,title],status){
-  const active=view===key||(key==='projects'&&isProjectView(view))||(key==='devices'&&view==='glasses');
+  const active=view===key||(key==='projects'&&isProjectView(view));
   return <button key={key} aria-label={t(title)} aria-describedby={status?'workspace-'+key+'-status':undefined} aria-current={active?'page':undefined} className={'nav-item '+(active?'active':'')} onClick={()=>key==='projects'&&workspaceProject?chooseView(workspaceView,workspaceProject.id):chooseView(key)}>
    <Icon size={17}/><span>{t(key==='devices'?'眼镜':title)}</span>{status}
   </button>;
@@ -258,13 +272,11 @@ function App(){
    {view==='logs'&&<LogsPage projects={projects} previews={state?.previews||[]} jobs={jobs} onCancel={cancelJob} onDelete={deleteJobs} deleting={deletingJobs} onClearPreview={clearPreviewLogs} clearingPreview={clearingPreview} notify={notify} go={chooseView} onOpenProject={openProject}/>}
    {view==='connect'&&<ConnectPage key={project?.id||'new'} state={state} serviceError={serviceError} project={project} copyConfig={copyConfig} notify={notify} go={v=>chooseView(v,isProjectView(v)?project?.id:undefined)}/>}
    {view==='guide'&&<BeginnerGuide environment={environment} importProject={importProject} go={v=>project?openProjectView(v):chooseView(v)} notify={notify}/>}
-   {view==='devices'&&<div className="page-heading glasses-root-heading"><div><h1>{t('眼镜')}</h1><p>{t('连接、投屏及管理眼镜上的应用和文件。')}</p></div></div>}
-   {['devices','glasses'].includes(view)&&<nav className="workspace-tabs device-workspace-tabs" aria-label={t('眼镜')}>
-     <button aria-current={view==='devices'?'page':undefined} onClick={()=>chooseView('devices')}><Glasses size={17}/>{t('连接')}</button>
-     <button aria-current={view==='glasses'?'page':undefined} onClick={()=>chooseView('glasses')}><Settings2 size={17}/>{t('眼镜工具')}</button>
-   </nav>}
-   {view==='devices'&&<DevicePanel key="connections" discovery={discovery} startJob={startJob} jobs={jobs} goToGuide={()=>chooseView('guide')}/>}
-   {view==='glasses'&&<GlassesToolsPage discovery={discovery} jobs={jobs} refresh={refresh} notify={notify} onCancel={cancelJob} onDelete={deleteJobs} deleting={deletingJobs} goToGuide={()=>chooseView('guide')}/>}
+   {view==='devices'&&devicesMode==='connect'&&<div className="page-heading glasses-root-heading"><div><h1>{t('眼镜')}</h1><p>{t('连接、投屏及管理眼镜上的应用和文件。')}</p></div>{glassesConnected&&<Button icon={Settings2} onClick={()=>setDevicesMode('tools')}>{t('打开眼镜工具')}</Button>}</div>}
+   {view==='devices'&&(devicesMode==='tools'
+     ?<GlassesToolsPage discovery={discovery} jobs={jobs} refresh={refresh} notify={notify} onCancel={cancelJob} onDelete={deleteJobs} deleting={deletingJobs} goToGuide={()=>chooseView('guide')} onConnect={()=>setConnecting(true)}/>
+     :<DevicePanel key="connections" discovery={discovery} startJob={startJob} jobs={jobs} goToGuide={()=>chooseView('guide')}/>)}
+   {view==='devices'&&connecting&&<ConnectionDialog discovery={discovery} startJob={startJob} jobs={jobs} goToGuide={()=>{setConnecting(false);chooseView('guide');}} onClose={()=>setConnecting(false)}/>}
    </main>}
    {workspaceProject&&<main ref={projectContentRef} className={'content view-'+workspaceView} hidden={!showingProject}>
     <ProjectHeader project={workspaceProject} view={workspaceView} navigate={openProjectView}
@@ -280,7 +292,7 @@ function App(){
     </>}
     {workspaceView==='install'&&<>
       <DevicePanel key={workspaceProject.id} discovery={discovery} project={workspaceProject} startJob={startJob} jobs={jobs} goToGuide={()=>chooseView('guide',workspaceProject.id)}/>
-      <JobHistory title={t("安装与打开记录")} jobs={projectJobs.filter(j=>['deploy','launch'].includes(j.type))} onCancel={cancelJob} onDelete={deleteJobs} deleting={deletingJobs}/>
+      <JobHistory title={t("安装、打开和卸载记录")} jobs={projectJobs.filter(j=>['deploy','launch','glasses-aiui-uninstall'].includes(j.type))} onCancel={cancelJob} onDelete={deleteJobs} deleting={deletingJobs}/>
     </>}
     {workspaceView==='publish'&&<PublishPage key={workspaceProject.id} active={showingProject} api={api} project={workspaceProject} jobs={projectJobs} busy={busy} startJob={startJob} onCancel={cancelJob} onDelete={deleteJobs} deleting={deletingJobs} notify={notify} pendingReview={state?.platform?.reviews?.some(item=>item.projectId===workspaceProject.id&&item.stage==='awaiting-user')}/>}
    </main>}

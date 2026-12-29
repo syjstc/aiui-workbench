@@ -13,7 +13,12 @@ export function parseRokidAdbGate(output) {
   const rokid = [properties['ro.product.brand'], properties['ro.product.manufacturer']].some(value => /^rokid$/i.test(value || ''));
   const value = properties[ROKID_ADB_PROPERTY];
   const state = rokid && /^(?:true|1)$/.test(value || '') ? 'enabled' : rokid && /^(?:false|0)$/.test(value || '') ? 'disabled' : 'unknown';
-  return { state, ...(rokid ? { property: ROKID_ADB_PROPERTY, value: value || '', model: properties['ro.product.model'] || '', firmware: properties['ro.build.version.incremental'] || '' } : {}) };
+  return { state, ...(rokid ? {
+    property: ROKID_ADB_PROPERTY, value: value || '', model: properties['ro.product.model'] || '',
+    firmware: properties['ro.build.version.incremental'] || '',
+    inkVersion: properties['debug.rokid.ink.version'] || '',
+    inkBuildTime: properties['debug.rokid.ink.build_time'] || '',
+  } : {}) };
 }
 
 export async function readRokidAdbGate(execute, device) {

@@ -21,6 +21,22 @@ async function fixture(t, handler = () => response()) {
 }
 const command = args => args.at(-1);
 
+test('focused log collection returns bounded redacted excerpts and keeps the complete local capture', async t => {
+  const trace = ['--------- beginning of main', '11-28 09:00:00.001  42  43 I Ink: normal',
+    '11-28 09:00:00.002  42  43 E Ink: trouble token=sample-secret'].join('\n') + '\n';
+  const { tools, calls } = await fixture(t, () => response(trace));
+  const since = '2026-11-28T09:00:00.001Z';
+  const result = await tools.logs({ serial, since, pid:42, tags:['Ink'], buffers:['main'], detail:'summary' });
+  assert.deepEqual(calls.at(-1), ['-s', serial, 'logcat', '-d', '-t', (Date.parse(since)/1000).toFixed(3),
+    '-v', 'threadtime', '-b', 'main', '--pid=42', '-s', 'Ink:V']);
+  assert.equal(result.output, undefined);
+  assert.equal(result.capturedLines, 2);
+  assert.equal(result.omittedLines, 1);
+  assert.match(result.excerpts[0], /trouble token=\[已隐藏\]/);
+  assert.equal(await fs.readFile(result.path, 'utf8'), trace);
+  assert.equal((await tools.logs({ serial, lines:100 })).output, trace);
+});
+
 test('device information parsers preserve units and never fabricate unavailable battery values', () => {
   assert.deepEqual(parseProperties('[ro.product.model]: [RG-glasses]\n[ro.build.version.release]: [12]\n'), { 'ro.product.model': 'RG-glasses', 'ro.build.version.release': '12' });
   assert.deepEqual(parseBattery('level: 50\nscale: 100\ntemperature: 235\nstatus: 2\nUSB powered: true'), { percent: 50, temperature: 23.5, charging: true, plugged: true, status: 2 });
@@ -53,12 +69,14 @@ test('every device command requires a selected, authorized, still-connected seri
 });
 test('partial information failure stays explicit while other device sections remain readable', async t => {
   const { tools } = await fixture(t, args => {
-    if (command(args) === "'getprop'") return response('[ro.product.model]: [RG-glasses]\n');
+    if (command(args) === "'getprop'") return response('[ro.product.model]: [RG-glasses]\n[debug.rokid.ink.version]: [0.20.0-rc.20261109092921]\n[debug.rokid.ink.build_time]: [2026-11-09T09:29:21Z]\n');
     if (command(args).includes('meminfo')) return response('MemTotal: 2048 kB\nMemAvailable: 1024 kB\n');
     return response('', 1, 'Permission denied');
   });
   const info = await tools.info({ serial });
   assert.equal(info.system.model, 'RG-glasses'); assert.equal(info.memory.available, 1024 * 1024);
+  assert.equal(info.system.inkVersion, '0.20.0-rc.20261109092921');
+  assert.equal(info.system.inkBuildTime, '2026-11-09T09:29:21Z');
   assert.equal(info.battery.percent, null); assert.equal(info.storage.length, 0); assert.equal(info.warnings.length, 6);
 });
 test('binary ADB capture separates stderr and preserves raw bytes, including credential-like file contents', async t => {

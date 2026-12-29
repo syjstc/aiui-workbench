@@ -7,11 +7,13 @@ import { connectionGuide } from '../core/connection-guide.mjs';
 
 const device = { serial: 'test-glasses', connection: 'usb', status: 'device' };
 const runtimeReady = 'Developer Mode: enabled\nWidget Runtime: ready';
-const rokidProperties = enabled => '[ro.product.brand]: [Rokid]\n[ro.product.model]: [RG-glasses]\n[ro.build.version.incremental]: [1.29.013-20261110-150201]\n[persist.vendor.adb]: [' + enabled + ']\n';
+const rokidProperties = enabled => '[ro.product.brand]: [Rokid]\n[ro.product.model]: [RG-glasses]\n[ro.build.version.incremental]: [1.29.013-20261110-150201]\n[debug.rokid.ink.version]: [0.20.0-rc.20261109092921]\n[debug.rokid.ink.build_time]: [2026-11-09T09:29:21Z]\n[persist.vendor.adb]: [' + enabled + ']\n';
 
 test('Rokid vendor operation gate is independent of transport, Android ADB and AIUI developer mode', async () => {
   assert.equal(parseRokidAdbGate(rokidProperties('false')).state, 'disabled');
   assert.equal(parseRokidAdbGate(rokidProperties('true')).state, 'enabled');
+  assert.equal(parseRokidAdbGate(rokidProperties('true')).inkVersion, '0.20.0-rc.20261109092921');
+  assert.equal(parseRokidAdbGate(rokidProperties('true')).inkBuildTime, '2026-11-09T09:29:21Z');
   assert.equal(parseRokidAdbGate('[persist.vendor.adb]: [false]').state, 'unknown');
   assert.equal(parseRokidAdbGate(rokidProperties('')).state, 'unknown');
   assert.equal(parseRokidAdbGate('[ro.product.brand]: [Other]\n[persist.vendor.adb]: [false]').state, 'unknown');
@@ -22,6 +24,7 @@ test('Rokid vendor operation gate is independent of transport, Android ADB and A
   }, async (_command, args) => ({ code: 0, output: args[0] === 'devices' ? 'test-glasses device transport_id:1' : args.at(-1) === 'getprop' ? rokidProperties(String(enabled)) : ADB_ACCESS_MARKER }));
   let d = (await discovery.check()).devices[0];
   assert.equal(d.adbAccess.phoneAdbSwitch, 'on');
+  assert.equal(d.adbAccess.rokidAppAdb.inkVersion, '0.20.0-rc.20261109092921');
   assert.equal(d.inspection.developerMode, 'enabled');
   enabled = false;
   d = (await discovery.check()).devices[0];

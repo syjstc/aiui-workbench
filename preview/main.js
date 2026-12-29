@@ -1,6 +1,7 @@
 let createInkView, satisfiesInkEngine, getInkVersion, getInkBundleVersion;
-import { DEFAULT_MOUSE, DEFAULT_MOTION, NEUTRAL_POSE, motionPose, updatePose } from '../shared/pose.mjs';
+import { DEFAULT_KEYBOARD, DEFAULT_MOUSE, DEFAULT_MOTION, NEUTRAL_POSE, motionPose, updatePose } from '../shared/pose.mjs';
 import { bindMousePose } from './mouse-pose.mjs';
+import { bindKeyboardPose } from './keyboard-pose.mjs';
 import { SimulatorCamera } from './camera.mjs';
 import mediaRuntime from './media-runtime.js?raw';
 import storageRuntime from './storage-runtime.js?raw';
@@ -28,6 +29,7 @@ function drawDisplayFrame(output) {
 }
 let view, current, dead = false, reloading = false, currentStatus = 'loading', logEntries = [], logGeneration = null, pendingCommands = Promise.resolve(), logFlush = Promise.resolve(), runId = crypto.randomUUID();
 let pose = { ...NEUTRAL_POSE, connected: true }, mouse = { ...DEFAULT_MOUSE, dragging:false }, battery = { level:.85, charging:false, chargingTime:0, dischargingTime:28800 };
+let keyboard = { ...DEFAULT_KEYBOARD };
 let poseFrame = 0, posePublishTimer = 0, publishQueue = Promise.resolve(), commandActive = false;
 let storageQueue = Promise.resolve(), storageError = null;
 const storagePending=[];
@@ -53,7 +55,7 @@ for(const level of ['log','info','warn','error','debug']) {
 window.addEventListener('error',e=>console.error('RUNTIME_ERROR',e.message));
 window.addEventListener('unhandledrejection',e=>console.error('UNHANDLED_REJECTION',String(e.reason?.stack||e.reason)));
 function flushLogs() { logFlush=logFlush.catch(()=>{}).then(async()=>{while(logEntries.length){const entries=logEntries.splice(0,80);try{await request('log',{entries});}catch(error){logEntries=[...entries,...logEntries].slice(-500);throw error;}}});return logFlush; }
-function state() { const imuState=imu.state();return { runId, running:view?.isRunning()||false, rendering:view?.isRendering()||false, inputEnabled:view?.isInputEnabled()||false, recording:recording.state(), focused, target, network:{online:networkOnline}, pose:{...pose}, mouse:{...mouse}, motion:{...motion}, sensorSessions:imuState.subscriptions.orientation, readings:{...imuState.readings,...readings}, imu:imuState, camera:camera.state(), battery, ai:{...aiInfo}, sdkVersion:current?.session?.webSdkVersion, runtime:view?getInkVersion():null, bundleVersion:view?getInkBundleVersion():null, sourceUnmodified:true, runtimePolyfills:{imageEncoding:'image/png',imageCapturePhoto:'preview-frame',storage:'project-persistent-simulation'}, capabilities:{temple:'simulated',orientation:'simulated',imu:'simulated',camera:camera.source==='webcam'?'computer-camera':'photo-fixture-stream',battery:'simulated',bluetooth:'unsupported',languageModel:aiInfo.enabled?'active-ai-automation':'device-test-required',network:'status-events-only'} }; }
+function state() { const imuState=imu.state();return { runId, running:view?.isRunning()||false, rendering:view?.isRendering()||false, inputEnabled:view?.isInputEnabled()||false, recording:recording.state(), focused, target, network:{online:networkOnline}, pose:{...pose}, mouse:{...mouse}, motion:{...motion}, keyboard:{...keyboard,held:keyboardInput.held()}, sensorSessions:imuState.subscriptions.orientation, readings:{...imuState.readings,...readings}, imu:imuState, camera:camera.state(), battery, ai:{...aiInfo}, sdkVersion:current?.session?.webSdkVersion, runtime:view?getInkVersion():null, bundleVersion:view?getInkBundleVersion():null, sourceUnmodified:true, runtimePolyfills:{imageEncoding:'image/png',imageCapturePhoto:'preview-frame',storage:'project-persistent-simulation'}, capabilities:{temple:'simulated',orientation:'simulated',imu:'simulated',camera:camera.source==='webcam'?'computer-camera':'photo-fixture-stream',battery:'simulated',bluetooth:'unsupported',languageModel:aiInfo.enabled?'active-ai-automation':'device-test-required',network:'status-events-only'} }; }
 function notifyParent(allowClosed=false) { if(window.parent!==window&&!(currentStatus==='closed'&&(!allowClosed||commandActive)))window.parent.postMessage({channel:'aiui-preview-state',sessionId,status:currentStatus,state:state()},'*'); }
 function publish(status=currentStatus) {
   notifyParent();
@@ -72,6 +74,12 @@ const mouseInput=bindMousePose(canvas,{
   onPose:manualPose,onDrag:dragging=>{mouse.dragging=dragging;notifyParent();},
   onTap:()=>execute('tap').catch(console.error),onInteract:()=>{motion.enabled=false;view?.notifyUserInteraction();},
 });
+// Continuous head keys. They never overlap the discrete temple keys, so one
+// physical swipe still performs at most one menu or paging action.
+const keyboardInput=bindKeyboardPose({
+  getPose:()=>pose,getOptions:()=>keyboard,ready:()=>currentStatus==='ready'&&!reloading&&view?.isInputEnabled(),
+  onPose:manualPose,onInteract:()=>{motion.enabled=false;view?.notifyUserInteraction();},onHeld:()=>notifyParent(),
+});
 canvas.classList.toggle('mouse-look',mouse.enabled);
 window.addEventListener('message',e=>{
   if(e.source!==window.parent||(e.origin!=='null'&&!/^http:\/\/127\.0\.0\.1:\d+$/.test(e.origin))||e.data?.channel!=='aiui-preview-control'||e.data.sessionId!==sessionId||e.data.key!==key)return;
@@ -88,8 +96,9 @@ window.addEventListener('message',e=>{
   }
   if(action==='sync'){notifyParent();return;}
   if(action==='mouse_leave'){mouseInput.cancel();return;}
+  if(action==='head_key'){if(currentStatus==='ready')keyboardInput.forward(parameters||{});return;}
   if(action==='pose') { if(currentStatus!=='ready')return;try{mouseInput.cancel();manualPose(updatePose(pose,parameters||{}));}catch(error){console.error(error);}return; }
-  if(!['mouse','pose_motion'].includes(action))return;
+  if(!['mouse','pose_motion','keyboard'].includes(action))return;
   execute(action,parameters).catch(error=>console.error(error));
 });
 function failed(error){currentStatus='failed';reloading=false;imu.reset();notice.hidden=false;notice.textContent=error.message;console.error(error);publish('failed').catch(()=>{});}
@@ -104,9 +113,11 @@ function sensorSample() {
 }
 const timer=setInterval(()=>{
   if(motion.enabled&&currentStatus==='ready'&&!reloading){changedPose(motionPose(motionOrigin,motion,performance.now()-motionStart));}
+  const turned=keyboardInput.tick(performance.now());
+  if(turned)manualPose(turned);
   sensorSample();
 },1000/60);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){motion.enabled=false;mouseInput.cancel();camera.stopAll();imu.stopReplay();publish().catch(()=>{});}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){motion.enabled=false;mouseInput.cancel();keyboardInput.cancel();camera.stopAll();imu.stopReplay();publish().catch(()=>{});}});
 function capabilities() {
   return {
     ...imu.capabilities(),
@@ -123,14 +134,14 @@ async function load({mode=displayMode,stopReason='source-reloaded'}={}) {
   displayMode=mode;
   reloading=true;currentStatus='loading';notice.hidden=false;notice.textContent='正在加载官方运行时…';
   notifyParent();
-  motion.enabled=false;mouseInput.cancel();camera.stopAll();imu.reset();batterySessions.clear();if(view){view.setOnClosed(()=>{});view.destroy();view=null;}
+  motion.enabled=false;mouseInput.cancel();keyboardInput.cancel();camera.stopAll();imu.reset();batterySessions.clear();if(view){view.setOnClosed(()=>{});view.destroy();view=null;}
   runId=crypto.randomUUID();
   const restore=!current;
   current=await request('bundle');
   aiInfo=current.session.ai||{enabled:false};
   if(restore&&current.cameraFixture)await camera.setFixture(current.cameraFixture);
   logGeneration=current.session.logGeneration;
-  if(restore){pose=updatePose(pose,current.session.state?.pose||{});pose.connected=current.session.state?.pose?.connected!==false;mouse={...mouse,...current.session.state?.mouse,dragging:false};canvas.classList.toggle('mouse-look',mouse.enabled);}
+  if(restore){pose=updatePose(pose,current.session.state?.pose||{});pose.connected=current.session.state?.pose?.connected!==false;mouse={...mouse,...current.session.state?.mouse,dragging:false};canvas.classList.toggle('mouse-look',mouse.enabled);const saved=current.session.state?.keyboard;if(saved)keyboard={enabled:saved.enabled??keyboard.enabled,speed:saved.speed??keyboard.speed};}
   const {session,project}=current;
   if (session.sdkError || !session.sdkUrl) throw new Error(session.sdkError || '项目 SDK 未配置');
   ({ createInkView, satisfiesInkEngine, getInkVersion, getInkBundleVersion } = await import(/* @vite-ignore */ session.sdkUrl));
@@ -145,7 +156,7 @@ async function load({mode=displayMode,stopReason='source-reloaded'}={}) {
       storagePending.push(message.data.change);storageQueue=storageQueue.catch(()=>{}).then(flushStorage).catch(error=>{storageError=error;console.error('SIMULATOR_STORAGE_ERROR',error.message);});
     }else console.info('APP_MESSAGE',JSON.stringify(message));
   });
-  view.setOnClosed(async()=>{currentStatus='closing';await recording.stop('application-closed').catch(console.error);currentStatus='closed';motion.enabled=false;mouseInput.cancel();camera.stopAll();imu.reset();batterySessions.clear();console.info('APP_CLOSED');publish().catch(()=>{});});
+  view.setOnClosed(async()=>{currentStatus='closing';await recording.stop('application-closed').catch(console.error);currentStatus='closed';motion.enabled=false;mouseInput.cancel();keyboardInput.cancel();camera.stopAll();imu.reset();batterySessions.clear();console.info('APP_CLOSED');publish().catch(()=>{});});
   const files=new Map(current.files.map(f=>[f.path,Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0))]));
   const polyfillRoot='__aiui_workbench_media__', encode=new TextEncoder();
   for(const file of ['media-runtime.js','image-codec.js','fflate.js','storage-runtime.js','storage-init.js'])if(files.has(`${polyfillRoot}/${file}`))throw new Error('项目占用了模拟器媒体适配目录');
@@ -206,6 +217,12 @@ async function execute(action,args={}) {
       if(args.sensitivity!==undefined)mouse.sensitivity=args.sensitivity;
       canvas.classList.toggle('mouse-look',mouse.enabled);break;
     }
+    case 'keyboard': {
+      if(args.speed!==undefined&&(!Number.isFinite(args.speed)||args.speed<10||args.speed>240))throw new Error('键盘转速范围为 10–240°/秒');
+      keyboardInput.cancel();
+      if(args.enabled!==undefined)keyboard.enabled=!!args.enabled;
+      if(args.speed!==undefined)keyboard.speed=args.speed;break;
+    }
     case 'pose_stream': pose.connected=!!args.enabled;motionOrigin.connected=pose.connected;if(pose.connected)sensorSample();break;
     case 'imu_set': imu.set(args);sensorSample();break;
     case 'imu_replay': imu.startReplay(args.frames, performance.now());sensorSample();break;
@@ -214,10 +231,10 @@ async function execute(action,args={}) {
     case 'camera_source': camera.setSource(args.source);break;
     case 'camera_permission': camera.setPermission(args.allowed);break;
     case 'battery': battery={...battery,...args,level:Math.max(0,Math.min(1,args.level??battery.level))};for(const req of batterySessions.values())event('battery.statuschange',{targetId:req.targetId,...battery});break;
-    case 'focus': focused=args.focused!==false;if(!focused){mouseInput.cancel();view.blur();view.setInputEnabled(false);}else{view.setInputEnabled(true);view.focus();}break;
+    case 'focus': focused=args.focused!==false;if(!focused){mouseInput.cancel();keyboardInput.cancel();view.blur();view.setInputEnabled(false);}else{view.setInputEnabled(true);view.focus();}break;
     case 'network': networkOnline=args.online!==false;view.dispatchConnectivityEvent(networkOnline?'online':'offline');break;
     case 'target': mouseInput.cancel();target=args.target==='_current'?'_current':'_blank';view.setTarget(target);break;
-    case 'exit': await recording.stop('application-closed');currentStatus='closed';motion.enabled=false;mouseInput.cancel();camera.stopAll();imu.reset();batterySessions.clear();if(view){view.setOnClosed(()=>{});view.destroy();view=null;}break;
+    case 'exit': await recording.stop('application-closed');currentStatus='closed';motion.enabled=false;mouseInput.cancel();keyboardInput.cancel();camera.stopAll();imu.reset();batterySessions.clear();if(view){view.setOnClosed(()=>{});view.destroy();view=null;}break;
     case 'capture': {view.render();const copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;drawDisplayFrame(copy);return{dataUrl:copy.toDataURL('image/png'),width:copy.width,height:copy.height,revision:current.project.revision,runId};}
     case 'reload': try{await load();}catch(error){failed(error);throw error;}break;
     case 'scenario': {
@@ -231,6 +248,6 @@ async function execute(action,args={}) {
 async function poll(){while(!dead){try{const value=await request('poll');if(JSON.stringify(value.ai)!==JSON.stringify(aiInfo)){aiInfo=value.ai||{enabled:false};notifyParent();}if(value.logGeneration!==logGeneration){logEntries=logEntries.filter(entry=>entry.createdAt>value.logsClearedAt);logGeneration=value.logGeneration;}for(const c of value.commands)pendingCommands=pendingCommands.then(async()=>{commandActive=true;try{await flushLogs();const startedAt=performance.timeOrigin+performance.now(),startedRunId=runId;const result=await execute(c.action,c.args);await storageQueue;if(storageError)throw storageError;await flushLogs();await request('ack',{id:c.id,result,startedAt,runId:startedRunId});}catch(e){console.error(e);await flushLogs().catch(()=>{});await request('ack',{id:c.id,error:e.message});}finally{commandActive=false;notifyParent(true);}});}catch(e){if(!dead)notice.textContent='本地服务连接中断';}await wait(90);}}
 setInterval(()=>flushLogs().catch(()=>{}),250);
 setInterval(()=>{if(view&&!reloading)publish().catch(()=>{});},1000);
-window.addEventListener('beforeunload',()=>{dead=true;clearInterval(timer);clearTimeout(posePublishTimer);cancelAnimationFrame(poseFrame);screenObserver.disconnect();mouseInput.destroy();camera.destroy();imu.reset();view?.destroy();});
+window.addEventListener('beforeunload',()=>{dead=true;clearInterval(timer);clearTimeout(posePublishTimer);cancelAnimationFrame(poseFrame);screenObserver.disconnect();mouseInput.destroy();keyboardInput.destroy();camera.destroy();imu.reset();view?.destroy();});
 pendingCommands=load().catch(failed);
 pendingCommands.finally(poll);

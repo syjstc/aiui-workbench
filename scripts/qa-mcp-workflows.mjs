@@ -52,7 +52,8 @@ try{
     for(const name of ['aiui_capabilities_get','aiui_cli_info','aiui_preview_test','aiui_project_build','aiui_job_wait'])assert.ok(definitions.some(t=>t.name===name));
     report.simulationSchemaBytes=JSON.stringify(definitions.find(t=>t.name==='aiui_preview_test').inputSchema).length;assert.ok(report.simulationSchemaBytes<9000);
     const resource=await mcp.readResource({uri:'aiui://capabilities'});assert.equal(JSON.parse(resource.contents[0].text).platform.upload,'cloud-draft');
-    assert.match((await mcp.getPrompt({name:'develop-aiui',arguments:{request:'验证交互并打包'}})).messages[0].content.text,/aiui_preview_test/);
+    const prompt=(await mcp.getPrompt({name:'develop-aiui',arguments:{request:'验证交互并打包'}})).messages[0].content.text;
+    for(const marker of ['验证交互并打包','tools/list','aiui_context_get','aiui_skill_read']) assert.ok(prompt.includes(marker),marker);
   });
   await check('AI 从官方模板创建项目并使用真实目录编写测试应用',async()=>{
     project=await tool('aiui_project_create',{directory:path.join(home,'projects','probe'),name:'MCP CLI 验证'});
@@ -61,7 +62,7 @@ try{
     const appFile=path.join(project.agentPath,'app.json'),appJson=JSON.parse(await fs.readFile(appFile,'utf8'));appJson.permissions=['CAMERA'];await fs.writeFile(appFile,JSON.stringify(appJson,null,2));
     await fs.writeFile(path.join(project.agentPath,'pages/index/index.ink'),fixture);
     project=await tool('aiui_project_refresh',{projectId:project.id});report.projectId=project.id;report.revision=project.revision;
-    const context=await tool('aiui_context_get',{projectId:project.id});assert.match(context.officialSkill.content,/AIUI Development/);assert.ok(context.capabilities.cli.call);
+    const context=await tool('aiui_context_get',{projectId:project.id,detail:'full'});assert.match(context.officialSkill.content,/AIUI Development/);assert.ok(context.capabilities.cli.call);
   });
   let session;
   await check('实测普通逐项调用与一次调用执行同样三个操作',async()=>{
@@ -116,6 +117,8 @@ try{
     const version=await exec(cliInfo.official.command,[...cliInfo.official.args,'--help'],{env:{...process.env,...cliInfo.shared.env}});assert.match(version.stdout,/AIX package manager/);assert.equal(cliInfo.official.cliVersion,'0.12.0');
     await cli('aiui_preview_action',{sessionId:session.id,action:'pose',parameters:{yaw:-15,pitch:2,roll:0}});
     assert.equal((await tool('aiui_preview_state',{sessionId:session.id})).state.pose.yaw,-15);
+    await page.getByRole('button',{name:'头部动作',exact:true}).click();
+    await page.getByText('精确姿态',{exact:true}).click();
     await until(async()=>await page.getByRole('slider',{name:'左右转头',exact:true}).inputValue()==='-15');
     const logs=await cli('aiui_preview_logs',{sessionId:session.id,contains:'PROBE_POSE',limit:3});assert.ok(logs.logs.length);
     const same=await tool('aiui_preview_logs',{sessionId:session.id,contains:'PROBE_POSE',limit:3});assert.equal(same.logGeneration,logs.logGeneration);
@@ -152,10 +155,15 @@ try{
   });
   await check('连接页面展示能力、可复制示例和手动上传边界，中文英文均可用',async()=>{
     await page.getByRole('button',{name:'连接 AI 工具',exact:true}).click();
+    await page.getByText('查看 AI 可用的全部能力',{exact:true}).click();
     await page.getByRole('heading',{name:'连接后，AI 可以做什么',exact:true}).waitFor();await until(async()=>await page.locator('.mcp-capability').count()>=8);
     await page.locator('[data-capability-id="simulate"]').locator('summary').click();assert.match(await page.locator('[data-capability-id="simulate"]').innerText(),/aiui_preview_test/);
     await page.locator('[data-capability-id="simulate"]').getByRole('button',{name:'复制调用示例',exact:true}).click();
-    const copied=await app.evaluate(({clipboard})=>clipboard.readText());assert.equal(JSON.parse(copied).arguments.projectId,project.id);
+    const copied=await app.evaluate(({clipboard})=>clipboard.readText());const example=JSON.parse(copied);
+    assert.equal(example.name,'aiui_preview_test');
+    assert.equal(example.arguments.projectId,'<projectId>'); // Global sidebar entry, no project context
+    assert.ok(Array.isArray(example.arguments.steps));
+    assert.ok(!copied.includes(project.id));
     await page.screenshot({path:path.join(output,'03-connect-capabilities-zh.png'),fullPage:true});
     await page.getByRole('button',{name:'Switch to English',exact:true}).click();
     await page.getByRole('heading',{name:'What AI can do after connecting',exact:true}).waitFor();assert.ok(await page.getByText('Shared progress across CLI and MCP',{exact:true}).count());

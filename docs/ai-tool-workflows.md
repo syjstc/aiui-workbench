@@ -4,7 +4,19 @@
 
 # AI 工具：MCP 与共享 CLI
 
+## 危险操作由用户逐次确认
+
+升级后请重连工坊 MCP。卸载开发版、清空应用数据、安装 APK、重启眼镜、重置 ADB、删除记录、上传源码或更新云端草稿等操作会通过 [MCP 表单](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) 展示本次目标和影响。只有用户选择「仅允许本次」并提交后才会执行。选「取消」、关闭、超时或服务切换都会停止本次请求。核对包名或 Agent ID 仍然必需。
+
+客户端不支持表单时，工坊返回 `confirmation_required`，AI 应展示目标和后果，请用户在工坊操作或换用支持表单的客户端。不得自动重试或改走命令行。此确认仅适用于 MCP 请求，正式提审仍需用户在工坊核对提交。
+
 AI 用现有编码工具修改真实源码，工坊负责运行、等待、模拟输入和结果核对。MCP、桌面、Web 和工坊 CLI 连接同一个本地服务；使用相同的 `AIUI_WORKBENCH_HOME`，即可共享项目 ID、预览会话、应用/SDK 日志、截图路径、构建任务和结果。
+
+## 专项测试结束后清理眼镜
+
+性能对照、诊断和专项测试使用独立的临时身份。AI 在安装前记录目标眼镜、已有应用和本轮新增的文件。测试完成、失败或取消后，先保存结果，停止自己的测试实例，再按用户授权及时卸载本轮临时 AIX 和 APK、移除临时文件。已有明确清理要求的，按其范围执行。保留正式应用、主项目开发包、用户要继续试用的版本、存档及其他会话的内容。
+
+AI 需要在同一副眼镜上复查清单并报告结果。断连、身份不明、仍在使用或缺少授权时，列明未清理项和原因。工坊不会在后台按名称或安装时间批量删除应用。操作细节见[真机测试清理清单](../assets/skills/aiui-workshop/references/verification.md#temporary-device-tests)。
 
 ## 升级与稳定连接
 
@@ -27,9 +39,12 @@ MCP 与共享 CLI 不要求自己的应用版本和后台服务版本一致，�
 | 需求 | 工具 | 一次调用返回 |
 | --- | --- | --- |
 | 发现能力 | `aiui_capabilities_get` | 工具用途、参数示例、模拟能力与当前边界 |
-| 项目开发规范 | `aiui_context_get` | 绑定的 SDK/CLI、官方 Skill、资料版本与工作流 |
+| 项目开发规范 | `aiui_context_get` | 项目约定、工具链、Skill 索引与能力边界；`detail: "full"` 取完整入口 |
 | 模拟验证 | `aiui_preview_test` | 打开当前源码、等待运行时、顺序操作、显式断言、PNG、日志与 JSON 报告 |
 | 检查与打包 | `aiui_project_build` | 官方检查、真实 AIX、SHA256、源码/SDK 版本、平台导入清单 |
+| 包体审计 | `aiui_aix_audit` | 实际包体、主要占用、重复内容、清理候选及本机完整报告 |
+| 真机排障 | `aiui_glasses_logs` | 按起始时间、PID、标签与缓冲区采集的短摘要和本机原文 |
+| 本机经验 | `aiui_local_lessons` | 按范围或症状查找，保存用户确认的偏好及复测后的修法 |
 | 等待长任务 | `aiui_job_wait` | 同一任务的最新或最终结果，不会重新执行 |
 | 定位 CLI | `aiui_cli_info` | 本机可执行路径、参数、数据目录和同步边界 |
 | 录制短片 | `aiui_record_clip` | 一次录制 1–30 秒，返回完成封装的视频、SHA256 与来源 |
@@ -45,7 +60,7 @@ MCP 与共享 CLI 不要求自己的应用版本和后台服务版本一致，�
 
 `aiui_context_get` 先检查磁盘上的工坊管理副本，再处理 `existingSkills`。已加载的同名 Skill 不会造成重复安装，也不再跳过全局/继承副本的版本检查。未修改的管理副本连同参考文件一起更新；完整内容与已知官方原版一致的副本可纳入管理；用户改动和符号链接保留。项目官方规范仍使用绑定版本，全局官方副本跟随当前官方资料。
 
-工坊记住已配置的用户和项目范围，同步官方资料后检查管理副本并补齐新增专题。`aiui_context_get` 返回基础入口与 `officialSkills` 目录。按专题的 `path`、`revision` 用 `aiui_docs_read` 读取正文，客户端缓存旧 Skill 时也能直接读到当前适用版本。选择素材、设计实时场景及开始排障时，按工作阶段用 `aiui_skill_read` 读取工坊参考。项目经验可通过 `aiui_local_lessons` 在本机按需检索。[AIUI 经验复用](aiui-project-lessons.md)
+工坊记住已配置的用户和项目范围，同步官方资料后检查管理副本并补齐新增专题。`aiui_workflow_start` 已返回精简项目上下文，可直接复用。按 `officialSkills` 的 `path` 和 `revision` 调用 `aiui_docs_read`，带有章节链接时可用 `section: true` 读取单独一节。选择素材、设计实时场景及排障时用 `aiui_skill_read` 读取相应工坊参考。工坊工具可覆盖常规操作，官方 CLI 和 ADB 可用于其余操作。[AIUI 经验复用](aiui-project-lessons.md)
 
 ## 仅供 AI 自动化的模型接管
 
@@ -205,6 +220,10 @@ node web/cli.mjs call aiui_platform_review_request --args-file /absolute/request
 录制验收：`npm run qa:recording -- <serial>`。脚本用真实 Ink 自动回放并录制、CLI/MCP 交叉控制、真实眼镜并行投屏录制，再使用本机 QA 的 FFprobe/FFmpeg 完整解码检查；FFmpeg 仅用于开发验收，不是录制运行依赖。证据及样片位于 `output/qa/recording/`。
 
 `aiui_preview_logs` 支持 `afterSequence`、`level`、`contains` 和 `runId`。下一次将 `afterSequence` 设为上次 `nextSequence`，即可增量读取；`truncated` 表示游标之前的日志已超出保留范围。清空日志不会重用序号。
+
+`aiui_glasses_logs` 在 MCP 和 CLI 默认返回样本、筛选条件和本机 TXT 路径。`since` 传 ISO 时间进行复现时段采集，也可用 `lines` 读取尾部。需要原文时显式传 `detail: "full"`。设备日志仅覆盖保留在所选 logcat 缓冲区中的记录。
+
+`aiui_aix_audit` 可检查项目最近一次构建或指定本机 `.aix`。归档条目与实际大小分别统计，清理和重复内容只是候选。需要安装同一份产物时，`aiui_device_deploy` 接收当前构建的 `artifactSha256`，检查源码、工具链、归档字节和 Agent 身份后再安装。
 
 `aiui_project_build` 遇到官方检查失败会停止打包，返回诊断；检查与打包期间源码/SDK 变化也会失败。构建结果的 `uploaded`、`submittedForReview` 为 `false`。后续用 `aiui_platform_upload` 上传并核对云端草稿，用 `aiui_platform_review_prepare` 上传材料并保存提审草稿，`aiui_platform_review_request` 请求用户在工坊确认。MCP 不能代替用户确认或发布，详见 [草稿上传与提审](platform-uploads.md)。
 

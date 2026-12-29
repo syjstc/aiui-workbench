@@ -28,7 +28,7 @@ import { recordingSchema,clipSchema } from './automation-contract.mjs';
 import { Recordings } from './recordings.mjs';
 import { z } from 'zod';
 import { TOOL_DEFINITIONS } from './tool-definitions.mjs';
-import { toolCatalog } from './tool-catalog.mjs';
+import { DEVICE_TEST_CLEANUP, toolCatalog } from './tool-catalog.mjs';
 import { installMcpLauncher } from './mcp-launcher.mjs';
 import { ProjectRemoval } from './project-removal.mjs';
 import { Platform } from './platform.mjs';
@@ -42,8 +42,13 @@ import {SimulatorAi,AI_DEVICE_HINT} from './simulator-ai.mjs';
 import {AiConnection} from './ai-connection.mjs';
 import {Feedback} from './feedback.mjs';
 import {diagnosticScope} from './diagnostic-scope.mjs';
+import {documentHeadings} from './document-content.mjs';
+import {aixSize, auditAix, readAixAgentId, readAixFile} from './aix-audit.mjs';
 
 const isAi = actor => actor === 'MCP' || actor === 'CLI';
+const sameDevelopmentAgent = (left, right) => typeof left === 'string' && typeof right === 'string' &&
+  !!left && left.replace(/^develop\.rokid\.agent\./, '') === right.replace(/^develop\.rokid\.agent\./, '');
+const invalidDeployArtifact = message => Object.assign(new Error(message), { result:{ artifactInvalid:true } });
 
 export class Workbench {
   constructor(home) { this.home = home; this.origin = ''; this.events = []; this.sequence = 0; this.clients = new Map(); this.emit = this.emit.bind(this); this.projects = new Projects(home, this.emit); this.knowledge = new Knowledge(home); this.previews = new Previews(this.projects, home, this.emit); this.jobs = new Jobs(this.emit, home); this.adb = new AdbTools(home); this.wireless = new WirelessDebugging(home, this.adb); this.glasses = new GlassesTools(home, this.adb); this.devices = new DeviceDiscovery((args, options) => this.cli(args, options), (_command, args, options) => this.adb.execute(args, options)); }
@@ -113,7 +118,7 @@ export class Workbench {
     }
     return this.skillUpdates;
   }
-  status() { return { version: APP_VERSION, ...this.runtimeInfo(), sdk: this.sdk.status(), home: this.home, projects: this.projects.list(), knowledge: this.knowledge.status(), previews: this.previews.list(), jobs: this.jobs.list(), recordings:this.recordings?.status().recordings||[], clients: [...this.clients.values()].filter(c => Date.now()-c.lastSeen < 60000), sequence: this.sequence, platform: this.platform?.status(),lastAiAt:this.aiConnection?.status().verifiedAt||null,aiConnection:this.aiConnection?.status(),diagnostics:this.diagnostics.summary(),workflows:this.workflows?.list()||[] }; }
+  status() { return { version: APP_VERSION, ...this.runtimeInfo(), sdk: this.sdk.status(), home: this.home, projects: this.projects.list(), knowledge: this.knowledge.status(), previews: this.previews.list(), jobs: this.jobs.list(), recordings:this.recordings?.status().recordings||[], clients: [...this.clients.values()].filter(c => Date.now()-c.lastSeen < 60000), sequence: this.sequence, platform: this.platform?.status(),lastAiAt:this.aiConnection?.status().verifiedAt||null,aiConnection:this.aiConnection?.status(),diagnostics:this.diagnostics.summary(),workflows:this.workflows?.list()||[],localLessonsRevision:this.localLessonsRevision||0 }; }
   async captureDiagnostic(error,context={}) {
     return this.diagnostics.record(error,context);
   }
@@ -192,7 +197,11 @@ export class Workbench {
       }
       case 'aiui_local_lessons': {
         if(args.projectId&&args.action==='save')this.projects.get(args.projectId);
-        return this.localLessons.handle(args);
+        const verifiedBy = args.recovery ? this.workflows.lessonEvidence(args) : undefined;
+        const result = await this.localLessons.handle({ ...args, verifiedBy, userEdited:!isAi(actor) });
+        if (args.action !== 'search') this.localLessonsRevision = (this.localLessonsRevision || 0) + 1;
+        if (verifiedBy) await this.workflows.markLessonSaved(verifiedBy);
+        return result;
       }
       case 'aiui_adb_connect':return this.wireless.connect(args);
       case 'aiui_adb_discover':return this.wireless.status(args);
@@ -309,11 +318,24 @@ export class Workbench {
       case 'aiui_docs_image': return this.knowledge.image(args);
       case 'aiui_docs_catalog': return { ...await this.knowledge.catalog(args), knowledge: this.knowledge.status() };
       case 'aiui_docs_search': return { ...await this.knowledge.searchPage(args.query, args), knowledge: this.knowledge.status() };
-      case 'aiui_docs_read': { const doc = await this.knowledge.read(args.path, args.revision, args.from); const offset = Math.max(0, args.offset || 0), limit = Math.min(24000, args.limit || 16000); return { ...doc, content: doc.content.slice(offset, offset + limit), totalLength: doc.content.length, nextOffset: offset+limit < doc.content.length ? offset+limit : null }; }
+      case 'aiui_docs_read': {
+        const doc = await this.knowledge.read(args.path, args.revision, args.from);
+        let content = doc.content;
+        if (args.section) {
+          const headings = documentHeadings(content);
+          const anchor = decodeURIComponent((doc.fragment || '').replace(/^#/, ''));
+          const index = headings.findIndex(heading => anchor && heading.id === anchor);
+          if (index < 0) throw new Error('请使用官方文档的有效 #章节链接');
+          const heading = headings[index], next = headings.slice(index + 1).find(item => item.level <= heading.level);
+          content = content.slice(heading.offset, next?.offset);
+        }
+        const offset = Math.max(0, args.offset || 0), limit = Math.min(24000, args.limit || 16000);
+        return { ...doc, content: content.slice(offset, offset + limit), totalLength: content.length, nextOffset: offset+limit < content.length ? offset+limit : null };
+      }
       case 'aiui_context_get': {
         const project = args.projectId ? this.projects.get(args.projectId) : null;
-        let skill = null; try { skill = await this.knowledge.read('skills/aiui-dev/SKILL.md', project?.knowledgeRevision); } catch {}
-        let skillSetup={status:'deferred',reason:'A project or setup=true is needed to install skills. Both guides are provided inline without installation.'};
+        const full = args.detail === 'full';
+        let skillSetup = { status:'deferred' };
         {
           try{
             const target=project||{projectPath:this.skillHome,agentPath:this.skillHome};
@@ -334,14 +356,47 @@ export class Workbench {
             await atomicJson(path.join(this.home,'skill-targets.json'),this.skillTargets);
             if(project)await this.projects.refresh(project.id);
           }
-          catch(error){const diagnostic=await this.captureDiagnostic(error,{source:'skill-setup',projectId:project?.id});skillSetup={status:'requires-attention',error:error.message,diagnosticId:diagnostic?.id,fallback:'Use officialSkill and workflowSkill inline; existing skill files were preserved.'};}
+          catch(error){const diagnostic=await this.captureDiagnostic(error,{source:'skill-setup',projectId:project?.id});skillSetup={status:'requires-attention',error:error.message,diagnosticId:diagnostic?.id,fallback:'Use aiui_docs_read and aiui_skill_read.'};}
         }
         let environment;
         if(args.setup){try{environment=await this.environmentCheck();}catch(error){const diagnostic=await this.captureDiagnostic(error,{source:'setup-environment'});environment={error:error.message,diagnosticId:diagnostic?.id};}}
         const projectInstructions=project?await fs.readFile(path.join(project.projectPath,'AGENTS.md'),'utf8').then(s=>s.slice(0,24000)).catch(()=>''):'';
         const localLessons = await this.localLessons.hints(project?.id,args.lessonQuery).catch(()=>null);
         const officialSkills = await officialSkillCatalog(this.knowledge,project?.knowledgeRevision).catch(()=>[]);
-        return { project, projectInstructions, serviceVersion:APP_VERSION,connection:this.aiConnection.status(),availableTools:toolCatalog().tools.map(t=>t.name),setup:!!args.setup,skillSetup,workflowSkill:await workflowSkill(),...(localLessons?.length?{localLessons}:{}),...(localLessons===null?{localLessonsUnavailable:true}:{}),...(environment?{environment}:{}),...(args.setup?{nextAction:'If the user supplied an idea, continue that request with the available workflow tools now. Otherwise ask what app the user wants to make. Do not create a demo project without a request. Missing glasses should not prevent preview and packaging; explain device connection when installation is reached.'}:{}),...this.runtimeInfo(project), sdkUpdates: this.sdk.status(), officialSkill: skill, officialSkills, knowledge: this.knowledge.status(), instruction: '开发以项目绑定版 aiui-dev 为准。其余官方 Skill 只在任务匹配时用 officialSkills 中的 path 和 revision 调 aiui_docs_read；工坊参考用 aiui_skill_read，本机经验按需查证。', developmentGuide:DEVELOPMENT_GUIDE, diagnostics:this.diagnostics.get({...project?{projectId:project.id}:{scope:'workbench'},status:"open",read:false,limit:10}), capabilities: capabilities(), simulation: { input: 'keydown/keyup, keyup-only, repeated bursts', orientation: 'host absoluteOrientation capability, Android +Z gravity', imu: 'host orientation, accelerometer, gyroscope and magnetometer; manual axes and timestamped replay', camera: 'photo fixtures and opt-in computer webcam; continuous getUserMedia / ImageCapture.grabFrame / takePhoto; runtime Canvas and photo adapters encode preview-frame PNG, not full-resolution camera modes; no audio', bluetooth: 'unsupported', network:'online/offline events only; outbound application requests are not enabled', ai: {default:'device-test-required',hint:AI_DEVICE_HINT,automation:{configure:'aiui_ai_configure',wait:'aiui_ai_wait',reply:'aiui_ai_reply',guide:'references/simulator-ai.md',requiresImageCapabilityDeclaration:true,processStarted:false}} } };
+        let officialSkill = officialSkills.find(skill => skill.name === 'aiui-dev') || null;
+        if (full && officialSkill) officialSkill = await this.knowledge.read(officialSkill.path, officialSkill.revision).catch(() => officialSkill);
+        const projectContext = full || !project ? project : {
+          id:project.id, name:project.name, projectPath:project.projectPath, agentPath:project.agentPath,
+          revision:project.revision, knowledgeRevision:project.knowledgeRevision, pages:project.pages,
+        };
+        const diagnostics = this.diagnostics.get({ ...(project ? { projectId:project.id } : { scope:'workbench' }), status:'open', read:false, limit:10 });
+        const setupDetails = full || args.setup || args.existingSkills || skillSetup.status !== 'ready';
+        return {
+          detail:args.detail, project:projectContext, projectInstructions, serviceVersion:APP_VERSION,
+          connection:this.aiConnection.status(), setup:!!args.setup,
+          skillSetup:setupDetails ? skillSetup : { status:skillSetup.status, scope:skillSetup.scope },
+          officialSkill, officialSkills,
+          workflowSkill:full ? await workflowSkill() : { name:'aiui-workshop', path:'SKILL.md', version:APP_VERSION },
+          ...(localLessons?.length ? { localLessons } : {}),
+          ...(localLessons === null ? { localLessonsUnavailable:true } : {}),
+          ...(environment ? { environment } : {}),
+          ...(args.setup ? { nextAction:'Continue the requested task, or ask what app the user wants to make. If glasses are unavailable, continue preview and packaging within scope.' } : {}),
+          ...this.runtimeInfo(project),
+          instruction:'按 officialSkills 的 path 和 revision 查所需官方专题。工坊流程用 aiui_skill_read；无需重复读取工具列表和已取得的上下文。' + DEVICE_TEST_CLEANUP,
+          diagnostics:full ? diagnostics : { openCount:diagnostics.openCount, unreadCount:diagnostics.unreadCount },
+          simulation:{
+            input:'keydown/keyup, keyup-only, repeated bursts; held W/A/S/D and Q/E turn the head without touching temple arrow keys',
+            orientation:'host absoluteOrientation capability, Android +Z gravity',
+            imu:'orientation, accelerometer, gyroscope and magnetometer; manual axes and replay',
+            camera:'fixtures or opt-in webcam; preview-frame PNG, no audio',
+            bluetooth:'unsupported', network:'online/offline events only; outbound application requests are not enabled',
+            ai:{ default:'device-test-required', hint:AI_DEVICE_HINT, automation:{ configure:'aiui_ai_configure', wait:'aiui_ai_wait', reply:'aiui_ai_reply', guide:'references/simulator-ai.md', requiresImageCapabilityDeclaration:true, processStarted:false } },
+          },
+          ...(full ? {
+            availableTools:toolCatalog().tools.map(tool => tool.name), sdkUpdates:this.sdk.status(),
+            knowledge:this.knowledge.status(), developmentGuide:DEVELOPMENT_GUIDE, capabilities:capabilities(),
+          } : {}),
+        };
       }
       case 'aiui_preview_open': await this.projects.refresh(args.projectId); return this.previews.open(args.projectId, this.origin, { ...args, requestedBy:actor });
       case 'aiui_preview_test': return this.automation.test(args, actor);
@@ -384,12 +439,12 @@ export class Workbench {
       case 'aiui_glasses_push': return this.jobs.start('glasses-push', null, context => this.glasses.push(args, context), { serial: args.serial });
       case 'aiui_glasses_apps': return this.glasses.apps(args);
       case 'aiui_glasses_aiui_apps': return this.aiuiApps.list(args);
-      case 'aiui_glasses_aiui_uninstall': return this.jobs.start('glasses-aiui-uninstall', null, context => this.aiuiApps.uninstall(args, context), { serial: args.serial });
+      case 'aiui_glasses_aiui_uninstall': return this.jobs.start('glasses-aiui-uninstall', args.projectId ?? null, context => this.aiuiApps.uninstall(args, context), { serial: args.serial });
       case 'aiui_glasses_app_details': return this.glasses.appDetails(args);
       case 'aiui_glasses_app_action': return this.jobs.start('glasses-app', null, async ({ signal, progress }) => { progress(`${args.action} · ${args.packageName}`); return this.glasses.appAction(args, { signal }); }, { serial: args.serial });
       case 'aiui_glasses_install': return this.jobs.start('glasses-install', null, context => this.glasses.install(args, context), { serial: args.serial });
       case 'aiui_glasses_screenshot': return this.glasses.screenshot(args);
-      case 'aiui_glasses_logs': return this.glasses.logs(args);
+      case 'aiui_glasses_logs': return this.glasses.logs({ ...args, detail:args.detail ?? (isAi(actor) ? 'summary' : 'full') });
       case 'aiui_glasses_control': return this.glasses.control(args);
       case 'aiui_glasses_mirror_status': return this.mirroring.status(args);
       case 'aiui_glasses_mirror_start': return this.mirroring.start(args);
@@ -419,9 +474,20 @@ export class Workbench {
       }
       case 'aiui_project_build': return this.automation.build(args);
       case 'aiui_project_pack': return this.pack(args.projectId);
+      case 'aiui_aix_audit': {
+        if (Boolean(args.projectId) === Boolean(args.file)) throw new Error('请选择一个项目或指定一个本机 AIX 文件');
+        const project = args.projectId ? await this.projects.refresh(args.projectId) : null;
+        const artifact = project?.lastBuild;
+        const file = args.file || artifact?.path;
+        if (!file) throw new Error('此项目还没有构建产物');
+        const audit = await auditAix(this.home, file, args.top);
+        if (!project) return audit;
+        return { ...audit, projectId:project.id, sourceRevision:artifact.revision,
+          stale:audit.sha256 !== artifact.sha256 || project.revision !== artifact.revision || project.toolchainId !== artifact.toolchainId };
+      }
       case 'aiui_device_deploy': {
         const p = this.projects.get(args.projectId); if (!args.serial) throw new Error('请选择明确的目标眼镜');
-        return this.jobs.start('deploy', p.id, async ({ signal, progress }) => { const result = await this.cli(['install', p.agentPath, '--serial', args.serial], { signal, onOutput: progress }, this.sdk.forProject(p).id); if (result.code) throw new Error(result.output); p.lastDeploy = { at: new Date().toISOString(), revision: p.revision, serial: args.serial, output: result.output, cloudIndexing: 'not-verified' }; await this.projects.save(); return p.lastDeploy; }, { serial: args.serial });
+        return this.jobs.start('deploy', p.id, context => this.deployToDevice(args, context), { serial:args.serial });
       }
       case 'aiui_device_launch': {
         const p = this.projects.get(args.projectId); if (!args.serial) throw new Error('请选择明确的目标眼镜');
@@ -450,14 +516,53 @@ export class Workbench {
     await atomicJson(path.join(path.dirname(result.path), 'platform-preflight.json'), receipt); p.platform = receipt; await this.projects.save(); return receipt;
   }
   pack(projectId) { return this.jobs.start('pack', projectId, context => this.packNow(projectId, context)); }
+  async deployToDevice({ projectId, serial, artifactSha256 }, { signal, progress }) {
+    const project = await this.projects.refresh(projectId);
+    const revision = project.revision, toolchainId = this.sdk.forProject(project).id;
+    let input = project.agentPath, temp;
+    try {
+      if (artifactSha256) {
+        const artifact = project.lastBuild;
+        if (!artifact || artifact.sha256 !== artifactSha256 || artifact.revision !== revision || artifact.toolchainId !== toolchainId) {
+          throw invalidDeployArtifact('要安装的 AIX 已过期或不是本项目最近一次构建，请重新核对源码和构建结果');
+        }
+        const bytes = await readAixFile(artifact.path).catch(error => {
+          throw invalidDeployArtifact('无法读取当前构建的 AIX：' + error.message);
+        });
+        if (sha(bytes) !== artifactSha256 || !artifact.agentId || readAixAgentId(bytes) !== artifact.agentId || !sameDevelopmentAgent(artifact.agentId, project.agentId)) {
+          throw invalidDeployArtifact('AIX 的摘要或 Agent 身份与构建记录不一致');
+        }
+        temp = await fs.mkdtemp(path.join(os.tmpdir(), 'aiui-deploy-'));
+        input = path.join(temp, 'application.aix');
+        await fs.writeFile(input, bytes, { mode:0o600 });
+        const current = await this.projects.refresh(projectId);
+        if (current.revision !== revision || current.toolchainId !== toolchainId || !sameDevelopmentAgent(artifact.agentId, current.agentId)) {
+          throw invalidDeployArtifact('准备安装期间源码、工具链或项目身份已变化，请重新构建');
+        }
+      }
+      signal.throwIfAborted();
+      const result = await this.cli(['install', input, '--serial', serial], { signal, onOutput:progress }, toolchainId);
+      if (result.code) throw new Error(result.output);
+      project.lastDeploy = { at:new Date().toISOString(), revision, toolchainId, serial, output:result.output,
+        ...(artifactSha256 ? { artifactSha256 } : {}), cloudIndexing:'not-verified' };
+      await this.projects.save();
+      return project.lastDeploy;
+    } finally { if (temp) await fs.rm(temp, { recursive:true, force:true }).catch(() => {}); }
+  }
   async packNow(projectId, { signal, progress }) {
     const p = await this.projects.refresh(projectId), revision = p.revision;
     const dir = path.join(this.home, 'builds', p.id, Date.now().toString()); await fs.mkdir(dir, { recursive: true });
     const file = path.join(dir, 'application.aix');
     const toolchainId = this.sdk.forProject(p).id;
     const result = await this.cli(['pack', p.agentPath, '-o', file], { signal, onOutput: progress }, toolchainId); if (result.code) throw new Error(result.output);
-    const bytes = await fs.readFile(file), record = { path: file, sha256: sha(bytes), bytes: bytes.length, revision, toolchainId, at: new Date().toISOString() };
-    p.lastBuild = record; await this.projects.refresh(p.id); await this.projects.save(); return record;
+    const bytes = await fs.readFile(file);
+    const record = { path:file, sha256:sha(bytes), ...aixSize(bytes.length), revision, toolchainId, at:new Date().toISOString() };
+    await this.projects.refresh(p.id);
+    // Older AIX toolchains may omit agent_id. Preserve their source installation path.
+    try { const agentId = readAixAgentId(bytes); if (sameDevelopmentAgent(agentId, p.agentId)) record.agentId = agentId; } catch {}
+    p.lastBuild = record;
+    await this.projects.save();
+    return record;
   }
   async environmentCheck() {
     const environment = await this.devices.check();

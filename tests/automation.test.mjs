@@ -9,6 +9,9 @@ import { Jobs } from '../core/jobs.mjs';
 import { previewTestSchema } from '../core/automation-contract.mjs';
 import { TOOL_DEFINITIONS } from '../core/tool-definitions.mjs';
 import { CAPABILITIES } from '../core/capabilities.mjs';
+import { zipSync } from 'fflate';
+import { aixSize, inventoryAix } from '../core/aix-audit.mjs';
+import { sha } from '../core/util.mjs';
 import en from '../shared/locales/en.json' with { type: 'json' };
 
 async function fixture(t) {
@@ -21,6 +24,73 @@ async function fixture(t) {
   t.after(async()=>{await service.close();await fs.rm(directory,{recursive:true,force:true});});
   return {service,project};
 }
+
+test('AIX audit measures real archive bytes, evidence, and duplicate contents without changing an artifact', async t => {
+  const {service,project} = await fixture(t);
+  const file = path.join(service.home, 'preview.aix');
+  const copy = Buffer.from('same bytes');
+  const archive = zipSync({ 'assets/one.png':copy, 'assets/two.png':copy,
+    'logs/repro.log':Buffer.from('trace'), 'docs/NOTICE.md':Buffer.from('licenses'), '../unsafe.txt':Buffer.from('unsafe') });
+  await fs.writeFile(file, archive);
+  const result = await service.call('aiui_aix_audit', { file, top:1 }, 'MCP');
+  assert.equal(result.bytes, archive.length);
+  assert.equal(result.sha256, sha(archive));
+  assert.equal(result.sizeStatus, 'within_recommended');
+  assert.equal(result.largestEntries.length, 1);
+  assert.equal(result.suspiciousEntryCount, 1);
+  assert.equal(result.duplicateGroupCount, 1);
+  assert.equal(result.unsafeNameCount, 1);
+  assert.equal(result.compressedBytes + result.archiveOverheadBytes, archive.length);
+  const report = JSON.parse(await fs.readFile(result.reportPath, 'utf8'));
+  assert.deepEqual(report.duplicateGroups[0].paths, ['assets/one.png','assets/two.png']);
+  assert.deepEqual(await fs.readFile(file), Buffer.from(archive));
+  assert.equal(aixSize(1024*1024).sizeStatus, 'within_recommended');
+  assert.equal(aixSize(2*1024*1024).sizeStatus, 'within_limit_above_recommended');
+  assert.equal(aixSize(2*1024*1024+1).sizeStatus, 'over_required_limit');
+  assert.throws(() => inventoryAix(Buffer.from('invalid archive')));
+  await assert.rejects(service.call('aiui_aix_audit', { projectId:project.id, file }), /请选择一个/);
+});
+
+test('device deploy can reuse the current byte-identical AIX and refuses a changed artifact', async t => {
+  const {service,project} = await fixture(t);
+  const built = await service.call('aiui_project_build', { projectId:project.id, waitMs:10000 });
+  assert.equal(built.status, 'succeeded', built.error);
+  const { artifact } = built.result;
+  assert.ok(artifact.agentId);
+  const audit = await service.call('aiui_aix_audit', { projectId:project.id });
+  assert.equal(audit.stale, false);
+  assert.equal(audit.sha256, artifact.sha256);
+  const commands = [];
+  service.cli = async args => {
+    commands.push(args);
+    assert.equal(sha(await fs.readFile(args[1])), artifact.sha256);
+    return { code:0, output:'Device install receipt' };
+  };
+  service.jobs.onFailure = undefined;
+  const deploy = async () => {
+    const job = await service.call('aiui_device_deploy', { projectId:project.id, serial:'fixture-device', artifactSha256:artifact.sha256 });
+    return service.jobs.wait(job.id, 10000);
+  };
+  const installed = await deploy();
+  assert.equal(installed.status, 'succeeded', installed.error);
+  assert.equal(installed.result.artifactSha256, artifact.sha256);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(commands[0].slice(2), ['--serial','fixture-device']);
+  await fs.appendFile(artifact.path, 'modified');
+  assert.equal((await deploy()).status, 'failed');
+  assert.equal(commands.length, 1);
+});
+
+test('official section reads retain versioned source links and stop at the next heading', async t => {
+  const {service} = await fixture(t);
+  const chapter = await service.call('aiui_docs_read', {
+    path:'https://open.rokid.com/aiui/cloud/overview?lang=zh-CN#集成方式',
+    section:true,
+  });
+  assert.match(chapter.content, /^## 集成方式/);
+  assert.doesNotMatch(chapter.content, /## 安装 npm 包/);
+  assert.match(chapter.source, new RegExp(chapter.revision));
+});
 
 test('simulation validates action-specific arguments before dispatch and publishes a compact input schema',()=>{
   const parsed=previewTestSchema.parse({projectId:'p',steps:[{action:'swipe'},{action:'tap'}]});

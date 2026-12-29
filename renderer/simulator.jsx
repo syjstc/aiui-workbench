@@ -2,16 +2,19 @@ import { RecordingControls } from './recording-controls.jsx';
 import { t } from './i18n.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowLeft, ArrowRight, Camera, ChevronRight, Glasses, HelpCircle, Home, Image, Monitor, MousePointer2, Move3D, Play, RotateCcw, Square, Timer, Video } from 'lucide-react';
-import { DEFAULT_MOUSE, DEFAULT_MOTION, NEUTRAL_POSE, POSE_AXES, updatePose } from '../shared/pose.mjs';
+import { DEFAULT_KEYBOARD, DEFAULT_MOUSE, DEFAULT_MOTION, NEUTRAL_POSE, POSE_AXES, updatePose } from '../shared/pose.mjs';
 import { ProjectIcon } from './project-icon.jsx';
 import { PreviewAudioButton, PreviewDisplayButton, PreviewFrame } from './preview-frame.jsx';
 import { HeadModel } from './head-model.jsx';
 import { ImuControls } from './imu-controls.jsx';
 import { StatusLabel } from './status-label.jsx';
+import { HEAD_KEYS } from '../preview/keyboard-pose.mjs';
+import { forwardedHeadKey } from './head-keys.mjs';
 import './simulator.css';
 
 const degrees = value => Number(value || 0).toFixed(1) + '°';
 const controls = [['temple', MousePointer2, '镜腿'], ['head', Move3D, '头部动作'], ['camera', Camera, '相机']];
+const legend = ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD'];
 const statuses = {
   ready: ['ready', '应用运行中'], failed: ['error', '加载失败'], detached: ['action', '预览连接中断'],
 };
@@ -57,7 +60,7 @@ export function Simulator({ active = true, project, preview, session, opening, o
     return () => document.removeEventListener('pointermove',outside,true);
   }, [active, preview?.id, preview?.url]);
   function direct(action, parameters = {}) {
-    if(action==='pose'||action==='mouse')setLive(previous=>previous?{...previous,state:{...previous.state,...(action==='pose'?{motion:{...previous.state.motion,enabled:false}}:{}),[action]:action==='pose'?updatePose(previous.state.pose,parameters):{...previous.state.mouse,...parameters}}}:previous);
+    if(action==='pose'||action==='mouse'||action==='keyboard')setLive(previous=>previous?{...previous,state:{...previous.state,...(action==='pose'?{motion:{...previous.state.motion,enabled:false}}:{}),[action]:action==='pose'?updatePose(previous.state.pose,parameters):{...(previous.state[action]||(action==='keyboard'?DEFAULT_KEYBOARD:DEFAULT_MOUSE)),...parameters}}}:previous);
     if(!preview)return;
     const url=new URL(preview.url);
     frame.current?.contentWindow?.postMessage({ channel:'aiui-preview-control', sessionId:preview.id, key:url.searchParams.get('key'), action, parameters }, url.origin);
@@ -70,6 +73,26 @@ export function Simulator({ active = true, project, preview, session, opening, o
   const height = preview?.height || 352;
   const zoom = stageWidth ? Math.min(1, stageWidth / (width + 24)) : 1;
   const unavailable = !!(project.missing || project.error || !project.pages?.length);
+  useEffect(() => {
+    if (!active || !preview || !ready) return;
+    // The canvas handles its own keys while focused. While focus stays in the
+    // workbench, forward only the continuous head keys: typing elsewhere is
+    // never intercepted, and temple keys keep their discrete meaning.
+    const url = new URL(preview.url);
+    const send = (code, down, shift) => frame.current?.contentWindow?.postMessage({ channel: 'aiui-preview-control', sessionId: preview.id, key: url.searchParams.get('key'), action: 'head_key', parameters: { code, down, shift } }, url.origin);
+    function forward(event) {
+      const key = forwardedHeadKey(event);
+      if (key) send(key.code, key.down, key.shift);
+    }
+    window.addEventListener('keydown', forward);
+    window.addEventListener('keyup', forward);
+    return () => {
+      window.removeEventListener('keydown', forward);
+      window.removeEventListener('keyup', forward);
+      // Leaving the page must not leave a key held inside the runtime.
+      for (const code of Object.keys(HEAD_KEYS)) send(code, false, false);
+    };
+  }, [active, preview?.id, preview?.url, ready]);
   return <div className="simulation-layout">
     <section className="simulation-stage" aria-label={t('模拟画面')}>
       <div className="stage-toolbar">
@@ -172,6 +195,8 @@ function HeadControls({ act, direct, session, ready }) {
   const pose = session.state?.pose || NEUTRAL_POSE;
   const mouse = session.state?.mouse || DEFAULT_MOUSE;
   const motion = session.state?.motion || DEFAULT_MOTION;
+  const keyboard = session.state?.keyboard || DEFAULT_KEYBOARD;
+  const held = session.state?.keyboard?.held || [];
   return <>
     <div hidden={showImu}>
       <HeadModel pose={pose} sensitivity={mouse.sensitivity} ready={ready} motion={motion.enabled}
@@ -181,6 +206,13 @@ function HeadControls({ act, direct, session, ready }) {
           <Button icon={RotateCcw} aria-label={t('姿态回正')} disabled={!ready} onClick={() => direct('pose', NEUTRAL_POSE)}>{t('回正')}</Button>
           <Button ref={imuButton} icon={Activity} onClick={() => openImu(true)}>{t('IMU 调试')}</Button>
           {pose.connected === false && <StatusLabel tone="action">{t('姿态流已暂停')}</StatusLabel>}
+        </div>
+        <div className="keyboard-pose">
+          <label className="switch-row"><span>{t('键盘转头')}<small>{t('W A S D 转头抬头，Q E 侧倾，按住 Shift 加速')}</small></span>
+            <input aria-label={t('键盘转头')} type="checkbox" disabled={!ready} checked={keyboard.enabled} onChange={event => direct('keyboard', { enabled: event.target.checked })}/></label>
+          <div className="key-legend" aria-hidden="true">{legend.map(code => <kbd key={code} className={held.includes(code) ? 'held' : ''}>{code.slice(3)}</kbd>)}</div>
+          <label className="axis-control"><span>{t('键盘转速')}<strong>{keyboard.speed}{t('° / 秒')}</strong></span>
+            <input aria-label={t('键盘转速')} type="range" min="10" max="240" step="10" value={keyboard.speed} disabled={!ready || !keyboard.enabled} onChange={event => direct('keyboard', { speed: Number(event.target.value) })}/></label>
         </div>
         <div className="head-readout" aria-label={t('实时头部姿态')}>{POSE_AXES.map(([key,label]) => <div key={key}><span>{t(label)}</span><b data-axis={key}>{degrees(pose[key])}</b></div>)}</div>
         <details className="sim-input-detail">

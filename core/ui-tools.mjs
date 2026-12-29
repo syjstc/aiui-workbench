@@ -1,6 +1,6 @@
 // The desktop preload and authenticated Web gateway expose the same local tools.
 export const UI_TOOLS = new Set([
-  'ui_skill_catalog', 'aiui_skill_read',
+  'ui_skill_catalog', 'aiui_skill_read', 'aiui_local_lessons',
   'ui_wireless_setup',
   'aiui_adb_pair_qr','aiui_connection_guide',
   'aiui_feedback_status','aiui_feedback_prepare',
@@ -29,7 +29,7 @@ export const UI_TOOLS = new Set([
 
 export function officialUrl(value) {
   const url = new URL(value);
-  const hosts = ['github.com', 'forum.rokid.com', 'js.rokid.com', 'yodaos-project.github.io', 'jsar-project.github.io', 'modelcontextprotocol.io', 'developer.android.com', 'global.rokid.com', 'x-docs.rokid.com', 'aiui.rokid.com'];
+  const hosts = ['github.com', 'forum.rokid.com', 'js.rokid.com', 'yodaos-project.github.io', 'jsar-project.github.io', 'modelcontextprotocol.io', 'developer.android.com', 'global.rokid.com', 'x-docs.rokid.com', 'aiui.rokid.com', 'open.rokid.com'];
   if (url.protocol !== 'https:' || url.username || url.password || !hosts.includes(url.hostname) || url.port) throw new Error('仅支持打开已知官方资料来源');
   return url.href;
 }

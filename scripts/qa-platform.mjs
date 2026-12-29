@@ -1,3 +1,4 @@
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -74,7 +75,8 @@ try{
   catch(error){if(!await signedIn.isVisible())throw error;}
   await signedIn.waitFor();
   report.checks.push('the release section rechecks sign-in on reopen and distinguishes an unavailable check from signed-out status');
-  const config=service.config().mcpServers['aiui-workbench'];mcp=new Client({name:'platform-qa',version:'1.0.0'});await mcp.connect(new StdioClientTransport({command:config.command,args:config.args,env:{...process.env,...config.env}}));
+  const config=service.config().mcpServers['aiui-workbench'];mcp=new Client({name:'platform-qa',version:'1.0.0'}, {capabilities:{elicitation:{form:{}}}});
+mcp.setRequestHandler(ElicitRequestSchema, async () => ({action:'accept',content:{decision:'仅允许本次'}}));await mcp.connect(new StdioClientTransport({command:config.command,args:config.args,env:{...process.env,...config.env}}));
   const catalog=await mcp.listTools();for(const name of ['aiui_platform_create','aiui_platform_bind','aiui_platform_upload','aiui_platform_review_prepare','aiui_platform_review_request'])assert.ok(catalog.tools.some(t=>t.name===name));assert.equal(catalog.tools.some(t=>t.name.includes('review_submit')||t.name==='ui_platform_session'),false);
   const build=await tool('aiui_project_build',{projectId:project.id});assert.equal(build.status,'succeeded');
   await page.getByRole('button',{name:'新建官方智能体',exact:true}).click();

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DesktopNavigation } from '../renderer/desktop-navigation.mjs';
-import { dragPose, updatePose, poseQuaternion, headQuaternion, rotateHeadVector, motionPose, NEUTRAL_POSE } from '../shared/pose.mjs';
+import { dragPose, updatePose, poseQuaternion, headQuaternion, rotateHeadVector, motionPose, turnPose, DEFAULT_KEYBOARD, NEUTRAL_POSE } from '../shared/pose.mjs';
 import { bindMousePose } from '../preview/mouse-pose.mjs';
+import { bindKeyboardPose, HEAD_KEYS } from '../preview/keyboard-pose.mjs';
+import { forwardedHeadKey, typing } from '../renderer/head-keys.mjs';
 import { SimulatorImu } from '../preview/imu.mjs';
 import {headScene,rearSkullPoint} from '../renderer/head-scene.mjs';
 
@@ -139,6 +141,96 @@ test('mouse follows with no button, anchors on entry, freezes on leave, and pres
   pointer('pointerdown',20,20,{buttons:1});pointer('pointerup',20,20);assert.equal(taps,1);
   pointer('pointerdown',20,20,{buttons:1});pointer('pointermove',40,20,{buttons:1});pointer('pointerup',40,20);assert.equal(taps,1);
   enabled=false;const before={...pose};pointer('pointermove',100,100);assert.deepEqual(pose,before);assert.equal(forwarded,1);assert.ok(interactions>0);
+});
+
+test('held-key turning keeps one diagonal speed and an independent roll axis', () => {
+  assert.deepEqual({...DEFAULT_KEYBOARD},{enabled:true,speed:60});
+  assert.deepEqual(turnPose(NEUTRAL_POSE,{yaw:1,pitch:0,roll:0},10),{yaw:10,pitch:0,roll:0});
+  const diagonal=turnPose(NEUTRAL_POSE,{yaw:1,pitch:1,roll:0},10);
+  assert.equal(diagonal.yaw,7.07);assert.equal(diagonal.pitch,7.07);assert.equal(diagonal.roll,0);
+  assert.deepEqual(turnPose(NEUTRAL_POSE,{yaw:0,pitch:0,roll:-1},10),{yaw:0,pitch:0,roll:-10});
+  assert.deepEqual(turnPose(NEUTRAL_POSE,{yaw:0,pitch:1,roll:0},1000),{yaw:0,pitch:89,roll:0});
+  assert.deepEqual(turnPose({yaw:170,pitch:0,roll:0},{yaw:1,pitch:0,roll:0},100),{yaw:180,pitch:0,roll:0});
+});
+
+test('keyboard head control turns while held, keeps temple and foreign keys, and releases cleanly', t => {
+  const oldWindow=globalThis.window,oldDocument=globalThis.document;
+  globalThis.window=new EventTarget();globalThis.document=new EventTarget();
+  const doc=globalThis.document;doc.hidden=false;
+  let pose={...NEUTRAL_POSE},interactions=0,held=[],isReady=true;
+  const options={...DEFAULT_KEYBOARD};
+  const input=bindKeyboardPose({getPose:()=>pose,getOptions:()=>options,ready:()=>isReady,onPose:next=>pose=next,onInteract:()=>interactions++,onHeld:codes=>held=codes});
+  t.after(()=>{input.destroy();globalThis.window=oldWindow;globalThis.document=oldDocument;});
+  // A later listener on the same target stands in for the app: whatever the
+  // page does not take over must still reach it.
+  const seen=[];globalThis.window.addEventListener('keydown',event=>seen.push(event.code));globalThis.window.addEventListener('keyup',event=>seen.push('up:'+event.code));
+  function key(type,code,extra={}){const event=new Event(type,{cancelable:true});Object.assign(event,{code,shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,repeat:false,...extra});globalThis.window.dispatchEvent(event);return event;}
+  function turn(from,to){input.tick(from);const next=input.tick(to);if(next)pose=next;return next;}
+
+  // One physical swipe stays one discrete action: no temple key is a head key.
+  for(const code of ['ArrowRight','ArrowDown','ArrowLeft','ArrowUp','Enter','Backspace','Escape','Space'])assert.equal(HEAD_KEYS[code],undefined);
+  assert.equal(key('keydown','ArrowRight').defaultPrevented,false);
+  assert.deepEqual(seen,['ArrowRight']);assert.deepEqual(held,[]);
+
+  // Holding a key integrates real time; auto-repeat never adds a second press.
+  assert.equal(key('keydown','KeyW').defaultPrevented,true);
+  assert.deepEqual(held,['KeyW']);assert.equal(interactions,1);
+  key('keydown','KeyW',{repeat:true});assert.deepEqual(held,['KeyW']);assert.equal(interactions,1);
+  assert.equal(turn(1000,1000),null);
+  assert.equal(turn(1000,1050).pitch,3);
+  assert.equal(turn(1050,9050).pitch,9);
+  assert.equal(key('keyup','KeyW').defaultPrevented,true);
+  assert.deepEqual(held,[]);assert.deepEqual(seen,['ArrowRight']);
+
+  // A tap shorter than one frame still moves the head by one frame.
+  const before={...pose};key('keydown','KeyA');key('keyup','KeyA');
+  assert.equal(pose.yaw,before.yaw-1);
+
+  // Shift accelerates while held and restores the base rate afterwards.
+  key('keydown','ShiftLeft');key('keydown','KeyE');turn(2000,2000);
+  assert.equal(turn(2000,2100).roll,15);
+  key('keyup','KeyE');key('keyup','ShiftLeft');key('keydown','KeyE');turn(3000,3000);
+  assert.equal(turn(3000,3100).roll,21);
+  key('keyup','KeyE');
+
+  // Browser shortcuts, disabled control and unowned releases stay with the app.
+  assert.equal(key('keydown','KeyS',{metaKey:true}).defaultPrevented,false);
+  assert.equal(key('keyup','KeyD').defaultPrevented,false);
+  assert.ok(seen.includes('KeyS')&&seen.includes('up:KeyD'));
+  options.enabled=false;assert.equal(key('keydown','KeyW').defaultPrevented,false);assert.deepEqual(held,[]);
+  options.enabled=true;
+
+  // Focus loss, a hidden page or a lost runtime release every key without moving.
+  const frozen={...pose};
+  key('keydown','KeyD');globalThis.window.dispatchEvent(new Event('blur'));assert.deepEqual(held,[]);
+  key('keydown','KeyD');doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));assert.deepEqual(held,[]);
+  doc.hidden=false;key('keydown','KeyD');isReady=false;assert.equal(input.tick(4000),null);assert.deepEqual(held,[]);
+  isReady=true;assert.deepEqual(pose,frozen);
+
+  // Keys forwarded by the workbench window behave like local ones.
+  assert.equal(input.forward({code:'KeyQ',down:true,shift:false}),true);assert.deepEqual(held,['KeyQ']);
+  assert.equal(turn(5000,5000),null);assert.equal(turn(5000,5100).roll,frozen.roll-6);
+  assert.equal(input.forward({code:'KeyQ',down:false}),true);assert.deepEqual(held,[]);
+  assert.equal(input.forward({code:'ArrowRight',down:true}),false);
+});
+
+test('the workbench forwards head keys only when they are not being typed', () => {
+  const event=(type,code,extra={})=>({type,code,shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,target:{tagName:'BODY'},...extra});
+  assert.deepEqual(forwardedHeadKey(event('keydown','KeyW')),{code:'KeyW',down:true,shift:false});
+  assert.deepEqual(forwardedHeadKey(event('keyup','KeyW',{shiftKey:true})),{code:'KeyW',down:false,shift:true});
+  // Temple keys, shortcuts and text entry stay with whoever owns them.
+  for(const code of ['ArrowRight','ArrowUp','Enter','Backspace','Escape','Space'])assert.equal(forwardedHeadKey(event('keydown',code)),null);
+  for(const modifier of ['ctrlKey','metaKey','altKey'])assert.equal(forwardedHeadKey(event('keydown','KeyS',{[modifier]:true})),null);
+  assert.equal(forwardedHeadKey(event('keydown','KeyS',{isComposing:true})),null);
+  assert.equal(forwardedHeadKey(event('keydown','KeyW',{target:{tagName:'INPUT',type:'number'}})),null);
+  assert.equal(forwardedHeadKey(event('keydown','KeyW',{target:{tagName:'TEXTAREA'}})),null);
+  assert.equal(forwardedHeadKey(event('keydown','KeyW',{target:{tagName:'DIV',isContentEditable:true}})),null);
+  // A slider or switch keeps focus without swallowing the head keys.
+  assert.equal(typing({tagName:'INPUT',type:'range'}),false);
+  assert.equal(typing({tagName:'INPUT',type:'checkbox'}),false);
+  assert.equal(typing({tagName:'BUTTON'}),false);
+  assert.equal(typing({tagName:'INPUT',type:'text'}),true);
+  assert.equal(typing(null),false);
 });
 
 test('delayed UI snapshots cannot drop displacement during one continuous mouse movement', t => {

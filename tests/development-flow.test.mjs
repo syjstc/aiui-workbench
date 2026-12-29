@@ -72,7 +72,9 @@ test('one request creates a project without a supplied path and repeated request
   assert.equal(a.workflow.id,b.workflow.id);assert.equal(w.projects.items.length,1);assert.ok(a.workflow.projectPath.startsWith(path.join(home,'projects')));
   assert.match(await fs.readFile(path.join(a.workflow.projectPath,'AGENTS.md'),'utf8'),/一次物理滑动/);
   assert.match(await fs.readFile(path.join(a.workflow.projectPath,'lib/temple-navigation.js'),'utf8'),/excludeBlockedTime/);
-  assert.match(a.context.developmentGuide,/aiui_workflow_continue/);
+  assert.equal(a.context.detail,'compact');
+  assert.equal(a.context.workflowSkill.path,'SKILL.md');
+  assert.equal(a.nextTool,'aiui_workflow_continue');
 });
 
 test('device blocker returns concrete user steps and resuming preserves preview and build evidence',async t=>{

@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { operationPrompt } from './operation-confirmation.mjs';
 import { Workbench } from './service.mjs';
 import { APP_VERSION } from './version.mjs';
 import { ROOT, homePath, atomicJson, readJson, id, inside, redact } from './util.mjs';
@@ -74,7 +75,12 @@ export async function startDaemon(home = homePath()) {
       if (origin && origin !== service.origin && origin !== 'null') return send(res,{error:'Invalid origin'},403);
       if (url.pathname === '/health') return send(res,{ok:true,version:APP_VERSION,pid:process.pid,toolDiscovery:'/api/tools'});
       if (url.pathname === '/api/tools' && req.method === 'GET') return send(res,await service.call('aiui_tools_list',{},'MCP-discovery'));
-      if (url.pathname === '/api/call' && req.method === 'POST') { const value = await body(req); return send(res,{result:await service.call(value.tool,value.args,value.actor || 'client')}); }
+      if (url.pathname === '/api/call' && req.method === 'POST') { const value = await body(req);
+        // An old MCP bridge can discover new tools before the client reconnects.
+        if (value.actor === 'MCP' && value.userConfirmation !== 'mcp-form' && operationPrompt(value.tool,value.args || {})) {
+          return send(res,{error:'需要在 AI 客户端确认，未执行。请重新连接新版工坊 MCP。'},409);
+        }
+        return send(res,{result:await service.call(value.tool,value.args,value.actor || 'client')}); }
       return send(res,{error:'Not found'},404);
     } catch(e) { if(!res.destroyed&&!res.writableEnded)send(res,{error:redact(e.message),deviceRequired:e.deviceRequired||undefined,diagnosticId:e.diagnosticId,sharedDiagnostics:e.sharedDiagnostics,deviceDiagnostic:e.deviceDiagnostic,recovery:e.recovery},400); }
   });

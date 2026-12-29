@@ -1,12 +1,14 @@
 .view-glasses{--tool-gap:20px}
 .glasses-heading{align-items:flex-start;margin-bottom:24px}
-.glasses-device-picker{display:flex;align-items:center;gap:12px;border:1px solid var(--border);border-radius:9px;padding:10px 14px;min-width:250px;max-width:340px}
+.glasses-device-picker{display:flex;align-items:center;gap:12px;border:1px solid var(--border);border-radius:9px;padding:10px 14px;min-width:250px;max-width:400px}
+.glasses-connection-entry{flex-shrink:0;font-size:11px;min-height:29px;padding:4px 9px}
 .glasses-device-picker>svg{color:var(--secondary);flex-shrink:0}
 .glasses-device-picker label{flex:1;min-width:0}
 .glasses-device-picker label>span{font-size:10px;color:var(--muted);display:block;margin-bottom:4px}
 .glasses-device-picker select{border:0;padding:0 20px 0 0;min-height:22px;width:100%;font-size:12px;font-weight:500;background:transparent}
 .glasses-disconnected{text-align:center;padding:65px 30px;margin-bottom:24px}
 .glasses-disconnected>svg{color:var(--muted);margin-bottom:18px}
+.glasses-disconnected .button-row{justify-content:center}
 .glasses-disconnected h2{font-size:18px}
 .glasses-disconnected>p{color:var(--secondary);line-height:1.8;margin:12px auto 22px;max-width:480px}
 .glasses-tabs{display:flex;gap:26px;border-bottom:1px solid var(--border);margin-bottom:26px}

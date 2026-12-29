@@ -67,7 +67,11 @@ public class QaActivity extends Activity {
   const page = await app.firstWindow(); page.on('pageerror', error => report.errors.push(error.message));
   await page.getByRole('button', { name: '切换到中文', exact: true }).click();
   await page.locator('.sidebar').getByRole('button', { name: '连接眼镜', exact: true }).click();
-  await page.getByRole('button', { name: '眼镜工具', exact: true }).click();
+  await check('已连接的眼镜直接进入眼镜工具，没有连接与工具的切换标签', async () => {
+    await page.getByRole('heading', { name: '眼镜工具', exact: true }).waitFor({ timeout: 30000 });
+    assert.equal(await page.locator('.device-workspace-tabs').count(), 0);
+    await page.getByRole('button', { name: '更改连接方式', exact: true }).waitFor();
+  });
   await check('实际 Electron 概览展示设备、内存与可用空间', async () => {
     await page.getByRole('heading', { name: '存储空间', exact: true }).waitFor({ timeout: 30000 });
     assert.match(await page.locator('.glasses-metrics').innerText(), /GiB/);
@@ -204,7 +208,7 @@ public class QaActivity extends Activity {
     const webPage = await browser.newPage({ viewport: { width: 1440, height: 940 } }); await webPage.goto(web.url);
     await webPage.getByRole('button', { name: '切换到中文', exact: true }).click();
     await webPage.locator('.sidebar').getByRole('button', { name: '连接眼镜', exact: true }).click();
-  await webPage.getByRole('button', { name: '眼镜工具', exact: true }).click();
+    await webPage.getByRole('heading', { name: '眼镜工具', exact: true }).waitFor();
     await webPage.getByRole('heading', { name: '存储空间', exact: true }).waitFor();
     await webPage.getByRole('button', { name: '安装 APK', exact: true }).click();
     const fileChooser = webPage.waitForEvent('filechooser');

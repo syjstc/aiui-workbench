@@ -11,6 +11,15 @@ export const DEVELOPMENT_GUIDE = `用户只需描述想法。官方 aiui-dev 负
 5. 通过 aiui_workflow_get 展示真实阶段和证据；代码或 SDK 变化会使旧结果失效。检查截图，不冒充佩戴体验或真实模型服务。发现设备未连接时主动告知用户，先继续模拟和打包；用 aiui_connection_guide 展示当前步骤和操作截图，连接后继续原任务。模拟器未配置真实模型/语音等服务时，可明确传 verification={mode:"device",reason:"具体的能力限制及真机验收计划"} 改走真机，保留未模拟验证的说明，不伪造通过；只有 target=glasses 才可使用。
 6. 发布是后续可选步骤，使用已有平台草稿和材料工具；正式提审继续由用户在工坊确认。`;
 
+const recoveryEvidence = {
+  preview:'simulator-assertions-passed',
+  build:'static-check-and-build-passed',
+  device:'device-ready',
+  install:'device-install-receipt',
+  launch:'device-launch-receipt',
+  'device-evidence':'device-capture-and-logs',
+};
+
 export function deviceBlocker(environment, serial) {
   const e=environment;
   if(!e?.adb||!e?.aix)return {code:'tools-unavailable',message:'连接工具暂时不可用，请检查完整客户端',owner:'user',title:'请检查工坊安装',steps:['确认使用完整桌面安装包，重新打开工坊。','连接工具仍不可用时，打开新手指南选择备用工具。'],view:'guide'};
@@ -34,10 +43,52 @@ export class DevelopmentFlow {
   public(f){
     const p=this.w.projects.items.find(p=>p.id===f.projectId),stale=!!p&&!!f.revision&&(p.revision!==f.revision||p.toolchainId!==f.toolchainId);
     const result=structuredClone(f);
+    delete result.lessonFailures;
+    delete result.lessonCapture;
     if(result.evidence.preview){const {logs,errors,state,steps,...preview}=result.evidence.preview;result.evidence.preview=preview;}
+    if(result.evidence.device?.logs?.output)delete result.evidence.device.logs.output;
     return {...result,stale,projectName:p?.name||f.name,projectPath:p?.projectPath,sourceRevision:p?.revision};
   }
-  get({workflowId,projectId}={}){const f=workflowId?this.find(workflowId):this.items.find(f=>!projectId||f.projectId===projectId);return f?{workflow:this.public(f),diagnostics:this.w.diagnostics.get({projectId:f.projectId,status:'open',read:false}),guide:DEVELOPMENT_GUIDE}:{workflow:null,guide:DEVELOPMENT_GUIDE};}
+  lessonOpportunity(f) {
+    const capture = f.lessonCapture;
+    if (!capture || capture.saved) return {};
+    return { lessonOpportunity:{ ...capture, workflowId:f.id, projectId:f.projectId,
+      nextAction:'如能说明经复测确认的修法，用 aiui_local_lessons 的 save 和 recovery 保存一条同项目短经验。' } };
+  }
+  rememberFailure(f, diagnosticId, serial) {
+    if (!diagnosticId || !Object.hasOwn(recoveryEvidence, f.stage)) return;
+    f.lessonFailures ??= {};
+    f.lessonFailures[f.stage] = { diagnosticId, serial };
+  }
+  rememberRecovery(f, stage, serial) {
+    const failure = f.lessonFailures?.[stage];
+    if (!failure || (failure.serial && failure.serial !== serial)) return;
+    f.lessonCapture = {
+      diagnosticId:failure.diagnosticId, stage, verification:recoveryEvidence[stage],
+      revision:f.revision, toolchainId:f.toolchainId, verifiedAt:new Date().toISOString(),
+    };
+    delete f.lessonFailures[stage];
+  }
+  lessonEvidence({ projectId, action, lesson, recovery }) {
+    const f = this.find(recovery.workflowId), capture = f.lessonCapture;
+    if (action !== 'save' || lesson?.source !== 'reproduced' || !projectId || f.projectId !== projectId ||
+        !capture || capture.diagnosticId !== recovery.diagnosticId) {
+      throw new Error('只有同项目任务中实际复测通过的诊断才能关联到这条经验');
+    }
+    const { saved, ...proof } = capture;
+    return { ...proof, workflowId:f.id, alreadySaved:!!saved };
+  }
+  async markLessonSaved({ workflowId, diagnosticId }) {
+    const capture = this.items.find(item => item.id === workflowId)?.lessonCapture;
+    if (capture?.diagnosticId !== diagnosticId || capture.saved) return;
+    capture.saved = true;
+    await this.save();
+  }
+  get({workflowId,projectId}={}) {
+    const f=workflowId?this.find(workflowId):this.items.find(f=>!projectId||f.projectId===projectId);
+    if (projectId && f && f.projectId !== projectId) throw new Error('此制作任务不属于当前项目');
+    return f?{workflow:this.public(f),diagnostics:this.w.diagnostics.get({projectId:f.projectId,status:'open',read:false}),...this.lessonOpportunity(f)}:{workflow:null};
+  }
   async start(args){
     if(args.requestId&&this.starts.has(args.requestId))return this.starts.get(args.requestId);
     const work=this.startNew(args);if(args.requestId)this.starts.set(args.requestId,work);
@@ -51,10 +102,11 @@ export class DevelopmentFlow {
     this.items.unshift(f);this.items=this.items.slice(0,50);await this.save();this.w.emit('workflow',this.public(f));
     return {...this.get({workflowId:f.id}),context:await this.w.call('aiui_context_get',{projectId:p.id,existingSkills,lessonQuery:request},'workflow'),nextTool:'aiui_workflow_continue'};
   }
-  async blocked(f,blocker){
+  async blocked(f,blocker,serial){
     f.state=blocker.owner==='user'?'waiting-user':'needs-ai';f.message=blocker.title;f.nextAction=blocker;f.updatedAt=new Date().toISOString();
     const diagnostic=await this.w.diagnostics.record(new Error(blocker.message||blocker.title),{source:'workflow',workflowId:f.id,projectId:f.projectId,revision:f.revision,toolchainId:f.toolchainId,recovery:blocker});f.diagnosticId=diagnostic.id;
-    await this.save();this.w.emit('workflow',this.public(f));return {workflow:this.public(f),diagnostic,needsUserAction:blocker.owner==='user'};
+    if (blocker.code !== 'behavior-assertions') this.rememberFailure(f, diagnostic.id, serial);
+    await this.save();this.w.emit('workflow',this.public(f));return {workflow:this.public(f),diagnostic,needsUserAction:blocker.owner==='user',...this.lessonOpportunity(f)};
   }
   async continue({workflowId,steps,verification,serial,waitMs=45000}){
     const f=this.find(workflowId);
@@ -71,6 +123,8 @@ export class DevelopmentFlow {
   async run(f,serial,{signal,progress}){
     const w=this.w,p=await w.projects.refresh(f.projectId),revision=p.revision,toolchainId=p.toolchainId;
     if(f.revision!==revision||f.toolchainId!==toolchainId)f.evidence={};
+    const builtArtifact = f.evidence.build?.artifact;
+    if (f.target === 'glasses' && !f.evidence.device?.install && builtArtifact?.agentId && builtArtifact.sha256 !== p.lastBuild?.sha256) delete f.evidence.build;
     f.revision=revision;f.toolchainId=toolchainId;f.state='running';delete f.nextAction;f.updatedAt=new Date().toISOString();
     const assertCurrent=async()=>{const current=await w.projects.refresh(p.id);if(current.revision!==revision||current.toolchainId!==toolchainId)throw new Error('制作期间源码或 SDK 已变化，请重新验证');};
     const stage=async(name,message)=>{await assertCurrent();f.stage=name;f.message=message;progress(message);await this.save();w.emit('workflow',this.public(f));signal.throwIfAborted();};
@@ -82,35 +136,54 @@ export class DevelopmentFlow {
         await stage('preview','正在运行预览并验证交互');
         const preview=await waitChild(await w.automation.test({projectId:p.id,steps:f.steps,reload:true,capture:true,failOnError:true,waitMs:0},'workflow',{workflowId:f.id}));
         f.evidence.preview=preview;
+        if (preview.passed && preview.assertionsEvaluated > 0 && f.steps.some(step=>step.expect?.logContains || step.expect?.logCount)) this.rememberRecovery(f, 'preview');
         await w.diagnostics.resolve({diagnosticIds:w.diagnostics.items.filter(d=>d.workflowId===f.id&&d.stage==='preview').map(d=>d.id),note:'同一制作任务的预览重新验证通过，原始错误保留供回查'});
       }
-      if(!f.evidence.build){await stage('build','正在检查源码并生成安装包');f.evidence.build=await waitChild(await w.automation.build({projectId:p.id,waitMs:0}));}
+      if(!f.evidence.build){
+        await stage('build','正在检查源码并生成安装包');
+        f.evidence.build=await waitChild(await w.automation.build({projectId:p.id,waitMs:0}));
+        if (f.evidence.build.check?.passed && f.evidence.build.artifact?.sha256) this.rememberRecovery(f, 'build');
+      }
       if(f.verification?.mode!=='device'&&!f.steps.some(s=>s.expect?.logContains||s.expect?.logCount))return this.blocked(f,{code:'behavior-assertions',owner:'ai',title:'预览和打包完成，等待 AI 验证实际功能',message:'尚未提供应用行为断言',steps:['为用户要求的关键交互添加日志断言。','传入 steps 再调用 aiui_workflow_continue；没有应用行为断言不能宣称功能已验收。'],view:'simulator'});
       if(f.target==='glasses'){
         await stage('device','正在检查眼镜连接与授权');
         const environment=await w.call('aiui_environment_check',{},'workflow'),blocker=deviceBlocker(environment,serial);
-        if(blocker)return this.blocked(f,blocker);
+        if(blocker)return this.blocked(f,blocker,serial);
         const device=serial?environment.devices.find(d=>d.serial===serial):environment.devices[0];serial=device.serial;
+        this.rememberRecovery(f, 'device', serial);
         if(f.evidence.device?.serial!==serial)delete f.evidence.device;
         f.evidence.device||={serial};
-        if(!f.evidence.device.install){await stage('install','正在安装到眼镜');f.evidence.device.install=await waitChild(await w.call('aiui_device_deploy',{projectId:p.id,serial},'workflow'));}
-        if(!f.evidence.device.launch){await stage('launch','正在眼镜上打开应用');f.evidence.device.launch=await waitChild(await w.call('aiui_device_launch',{projectId:p.id,serial},'workflow'));}
+        if(!f.evidence.device.install){
+          await stage('install','正在安装到眼镜');
+          const artifact = f.evidence.build.artifact;
+          const artifactSha256 = artifact?.agentId ? artifact.sha256 : undefined;
+          f.evidence.device.install=await waitChild(await w.call('aiui_device_deploy',{projectId:p.id,serial,artifactSha256},'workflow'));
+          this.rememberRecovery(f, 'install', serial);
+        }
+        if(!f.evidence.device.launch){
+          await stage('launch','正在眼镜上打开应用');
+          f.evidence.device.launch=await waitChild(await w.call('aiui_device_launch',{projectId:p.id,serial},'workflow'));
+          this.rememberRecovery(f, 'launch', serial);
+        }
         await stage('device-evidence','正在采集眼镜画面和日志');
         const {data,...capture}=await w.glasses.screenshot({serial});f.evidence.device.capture=capture;
-        f.evidence.device.logs=await w.glasses.logs({serial,lines:300});
+        f.evidence.device.logs=await w.glasses.logs({serial,lines:300,detail:'summary'});
         f.evidence.device.info=await w.glasses.info({serial});
+        this.rememberRecovery(f, 'device-evidence', serial);
       }
       const current=await w.projects.refresh(p.id);if(current.revision!==revision||current.toolchainId!==toolchainId)throw new Error('制作期间源码或 SDK 已变化，请重新验证');
       f.state='completed';f.stage='complete';f.message=f.target==='glasses'?'应用已安装并打开，请戴上眼镜体验':'交互验证和打包已完成';f.updatedAt=new Date().toISOString();f.nextAction={owner:f.target==='glasses'?'user':'ai',title:f.target==='glasses'?'请戴上眼镜确认实际体验':'查看截图并向用户交付',steps:[...(f.evidence.previewSkipped?['此应用改用真机验证，模拟器未验证实际功能；请让 AI 检查真机截图与日志。']:[]),f.target==='glasses'?'检查画面、镜腿操作和声音；这一步仍需佩戴确认。':'检查实际预览截图，向用户说明已通过的断言及安装包位置。']};
       await w.diagnostics.resolve({diagnosticIds:w.diagnostics.items.filter(d=>(d.workflowId===f.id||d.id===f.diagnosticId)&&!(f.evidence.previewSkipped&&d.stage==='preview')).map(d=>d.id),note:'同一制作任务重新验证后已继续，原始错误保留供回查'});
-      await this.save();w.emit('workflow',this.public(f));return {workflow:this.public(f),deviceVerified:false,wornAcceptance:'pending',functionalValidation:f.evidence.previewSkipped?'pending-on-device':'simulator-assertions-passed',capture:f.evidence.preview?.capture||f.evidence.device?.capture};
+      await this.save();w.emit('workflow',this.public(f));return {workflow:this.public(f),deviceVerified:false,wornAcceptance:'pending',functionalValidation:f.evidence.previewSkipped?'pending-on-device':'simulator-assertions-passed',capture:f.evidence.preview?.capture||f.evidence.device?.capture,...this.lessonOpportunity(f)};
     }catch(error){
       f.state=signal.aborted?'interrupted':'needs-ai';f.updatedAt=new Date().toISOString();
       const diagnostic=error.diagnosticId?w.diagnostics.items.find(x=>x.id===error.diagnosticId):await w.diagnostics.record(error,{source:'workflow',workflowId:f.id,projectId:p.id,revision,toolchainId,stage:f.stage});
       if(diagnostic){f.diagnosticId=diagnostic.id;f.nextAction=diagnostic.recovery;f.state=diagnostic.recovery.owner==='user'?'waiting-user':f.state;f.message=diagnostic.recovery.title;}
       // A failed stage must be rerun after repair even when source did not change.
+      if (!signal.aborted) this.rememberFailure(f, diagnostic?.id, ['preview','build'].includes(f.stage) ? undefined : serial);
       if(f.stage==='preview')delete f.evidence.preview;if(f.stage==='build')delete f.evidence.build;
-      await this.save();w.emit('workflow',this.public(f));throw Object.assign(error,{result:{workflow:this.public(f),diagnostic},diagnosticId:diagnostic?.id});
+      if(f.stage==='install' && error.result?.artifactInvalid)delete f.evidence.build;
+      await this.save();w.emit('workflow',this.public(f));throw Object.assign(error,{result:{workflow:this.public(f),diagnostic,...this.lessonOpportunity(f)},diagnosticId:diagnostic?.id});
     }
   }
   async close(){await this.saving;}

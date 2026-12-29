@@ -6,6 +6,7 @@ import { connect } from '../core/client.mjs';
 import { APP_VERSION } from '../core/version.mjs';
 import {Diagnostics,readServiceLog} from '../core/diagnostics.mjs';
 import {homePath} from '../core/util.mjs';
+import {confirmOperation, operationPrompt} from '../core/operation-confirmation.mjs';
 import {toolCatalog} from '../core/tool-catalog.mjs';
 
 let client,startupError;
@@ -37,17 +38,25 @@ async function discover({ autoStart = true } = {}) {
   try { return await updating; } finally { updating = null; }
 }
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: (await discover()).tools }));
-server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
   try {
     const current = await discover();
     if (!current.tools.some(tool => tool.name === params.name)) throw new Error('当前服务不支持工具：' + params.name);
+    const prompt = operationPrompt(params.name, params.arguments || {});
+    const target = client?.connection;
+    if (prompt) {
+      const blocked = await confirmOperation(server, prompt, extra);
+      if (blocked) return blocked;
+      extra.signal.throwIfAborted();
+      if (!target || !client) throw Error('确认期间工坊服务已断开，未执行。');
+    }
     let result;
     if(!client){
       const args=params.arguments||{},diagnostics=await new Diagnostics(homePath()).init();
       if(params.name==='aiui_service_log_read')result=await readServiceLog(homePath(),{maxBytes:Math.max(1000,Math.min(args.maxBytes||32000,64000))});
       else if(params.name==='aiui_diagnostics_get')result=await diagnostics.read({...args,limit:Math.max(1,Math.min(args.limit||30,100))},'MCP');
       else {try{client=await connect(undefined,{requireCurrentVersion:false});result=await client.call(params.name,args,'MCP');await discover();}catch(error){const d=await diagnostics.record(error,{source:'startup',tool:params.name});throw Object.assign(error,{diagnosticId:d.id});}}
-    }else result=await client.call(params.name,params.arguments||{},'MCP');
+    }else result=await client.call(params.name,params.arguments||{},'MCP',prompt ? { confirmedConnection:target, signal:extra.signal } : undefined);
     if (params.name === 'aiui_connection_guide' || params.name === 'aiui_adb_pair_qr') {
       const { images = [], qrDataUrl, ...meta } = result;
       const content = images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data }));
@@ -63,7 +72,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const { data, ...meta } = result;
       return { content: [{ type: 'image', data, mimeType: result.mime || 'image/png' }, { type: 'text', text: JSON.stringify(meta) }] };
     }
-    const content = [{ type: 'text', text: JSON.stringify(result, null, 2) }];
+    const content = [{ type: 'text', text: JSON.stringify(result) }];
     if (['aiui_preview_test', 'aiui_job_wait','aiui_workflow_continue'].includes(params.name) && result.result?.capture?.path) {
       try { content.unshift({ type: 'image', data: (await fs.readFile(result.result.capture.path)).toString('base64'), mimeType: 'image/png' }); } catch {}
     }

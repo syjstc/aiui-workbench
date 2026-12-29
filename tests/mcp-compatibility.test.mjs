@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ElicitRequestSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { connect } from '../core/client.mjs';
 import { installMcpLauncher } from '../core/mcp-launcher.mjs';
 import { startDaemon } from '../core/daemon.mjs';
@@ -45,8 +45,11 @@ async function service(f, version, { tools = [statusTool], legacy = false, capab
   await atomicJson(path.join(f.home, 'connection.json'), connection);
   return { server, requests, connection };
 }
-async function mcp(f, entry = path.join(ROOT, 'mcp/server.mjs')) {
-  const client = new Client({ name: 'mcp-compatibility-test', version: '1.0.0' }); f.clients.push(client);
+const approve = async () => ({ action:'accept', content:{decision:'仅允许本次'} });
+async function mcp(f, entry = path.join(ROOT, 'mcp/server.mjs'), onElicit) {
+  const client = new Client({ name: 'mcp-compatibility-test', version: '1.0.0' }, onElicit ? {capabilities:{elicitation:{form:{}}}} : {});
+  if (onElicit) client.setRequestHandler(ElicitRequestSchema, onElicit);
+  f.clients.push(client);
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry], env: { ...process.env, AIUI_WORKBENCH_HOME: f.home }, stderr: 'pipe' }), { timeout: 10000 });
   return client;
 }
@@ -219,6 +222,8 @@ test('real service discovery stays authenticated and validates arguments at the 
   const catalog = await response.json(); assert.ok(catalog.tools.some(tool => tool.name === 'aiui_tools_list'));
   const client = await mcp(f);
   assert.deepEqual((await client.listTools()).tools, catalog.tools);
+  const oldBridge = await connect(f.home);
+  await assert.rejects(oldBridge.call('aiui_service_log_clear',{userConfirmation:'mcp-form'},'MCP'),/重新连接/);
   const result = await client.callTool({ name: 'aiui_record_start', arguments: { source: 'invalid-source' } });
   assert.equal(result.isError, true);
   assert.equal(daemon.service.recordings.status().recordings.length, 0);
@@ -231,7 +236,7 @@ test('MCP learns verified local lessons and injects bounded, project-scoped hint
   daemon.service.skillOptions = { globalRoots: [] };
   const create = name => daemon.service.projects.create({ directory: path.join(f.home, name), name }, daemon.service.knowledge);
   const first = await create('project-one'), second = await create('project-two');
-  const client = await mcp(f);
+  const client = await mcp(f, undefined, approve);
   const invoke = (name, args) => client.callTool({ name, arguments: args });
   async function call(name, args) {
     const response = await invoke(name, args);
@@ -277,6 +282,66 @@ test('MCP learns verified local lessons and injects bounded, project-scoped hint
   assert.equal(stored.length, 3);
   assert.ok(stored.every(item => item.projectId === null));
   assert.ok(!daemon.service.diagnostics.items.some(item => item.tool === tool));
+});
+
+test('a failed workflow proposes one project lesson only after a matching successful retest', async t => {
+  const f = await fixture(t), daemon = await startDaemon(f.home);
+  f.closers.push(() => daemon.close());
+  const workbench = daemon.service;
+  workbench.skillHome = path.join(f.home, 'skill-profile');
+  workbench.skillOptions = { globalRoots:[] };
+  const create = name => workbench.projects.create({ directory:path.join(f.home, name), name }, workbench.knowledge);
+  const project = await create('Recovery fixture'), other = await create('Other project');
+  const client = await mcp(f, undefined, approve);
+  async function call(name, args) {
+    const response = await client.callTool({ name, arguments:args });
+    return { response, data:JSON.parse(response.content.find(block => block.type === 'text').text) };
+  }
+  const started = await call('aiui_workflow_start', { request:'Verify the input queue', projectId:project.id, target:'package' });
+  const workflowId = started.data.workflow.id;
+  let repaired = false;
+  workbench.automation.test = async (args, _actor, metadata) => workbench.jobs.start('preview-test', args.projectId, async () => {
+    if (!repaired) throw new Error('Input queue assertion failed');
+    return { passed:true, assertionsEvaluated:1, revision:project.revision, toolchainId:project.toolchainId };
+  }, metadata);
+  workbench.automation.build = async args => workbench.jobs.start('build', args.projectId, async () => ({
+    check:{ passed:true }, artifact:{ sha256:'a'.repeat(64) },
+  }));
+  const steps = [{ action:'tap', expect:{ logContains:'input queue restored' } }];
+  const failure = await call('aiui_workflow_continue', { workflowId, steps });
+  assert.equal(failure.response.isError, true);
+  assert.equal(failure.data.status, 'failed');
+  const diagnosticId = failure.data.diagnosticId;
+  assert.ok(diagnosticId);
+  const lesson = { trigger:'Input queue stall', guidance:'Coalesce duplicate input before rendering.',
+    keywords:['input queue'], source:'reproduced', evidence:'The input queue assertion passed on the second preview.' };
+  const recovery = { workflowId, diagnosticId };
+  const write = projectId => call('aiui_local_lessons', { action:'save', projectId, lesson, recovery });
+  assert.equal((await write(project.id)).response.isError, true);
+  assert.equal((await call('aiui_workflow_get', { workflowId })).data.lessonOpportunity, undefined);
+
+  repaired = true;
+  const successful = await call('aiui_workflow_continue', { workflowId, steps });
+  assert.equal(successful.data.status, 'succeeded');
+  assert.equal(successful.data.result.lessonOpportunity.diagnosticId, diagnosticId);
+  assert.equal(successful.data.result.lessonOpportunity.verification, 'simulator-assertions-passed');
+  assert.equal((await write(other.id)).response.isError, true);
+  assert.equal((await write(undefined)).response.isError, true);
+  const saved = (await write(project.id)).data.item;
+  assert.equal(saved.author, 'ai');
+  assert.equal(saved.verifiedBy.workflowId, workflowId);
+  assert.equal((await write(project.id)).data.item.id, saved.id);
+  assert.equal((await call('aiui_workflow_get', { workflowId })).data.lessonOpportunity, undefined);
+  const projectSearch = id => call('aiui_local_lessons', { scope:'project', projectId:id });
+  assert.equal((await projectSearch(project.id)).data.items.length, 1);
+  assert.equal((await projectSearch(other.id)).data.items.length, 0);
+  assert.equal((await call('aiui_local_lessons', { scope:'global' })).data.items.length, 0);
+  const later = (await call('aiui_context_get', { projectId:project.id, lessonQuery:'input queue' })).data;
+  assert.equal(later.localLessons[0].id, saved.id);
+  assert.equal(later.localLessons[0].verifiedBy, undefined);
+  await call('aiui_local_lessons', { action:'forget', projectId:project.id, lessonId:saved.id });
+  assert.equal((await write(project.id)).response.isError, true);
+  assert.equal((await projectSearch(project.id)).data.items.length, 0);
 });
 
 test('ADB refusal and asynchronous device failures reach MCP with actionable phone debugging recovery', async t => {
@@ -349,4 +414,46 @@ test('MCP connection guidance and QR pairing return native images with localized
   const cancelled = await client.callTool({ name: 'aiui_adb_pair_qr', arguments: { action: 'cancel', id: session.id } });
   assert.equal(JSON.parse(cancelled.content.find(item => item.type === 'text').text).stage, 'cancelled');
   assert.equal(daemon.service.wirelessQr.sessions.size, 0);
+});
+
+
+test('destructive MCP calls require a fresh, explicit form response for the displayed target', async t => {
+  const f = await fixture(t), name = 'aiui_glasses_app_action';
+  const live = await service(f, '1.0.0', {tools:[{...statusTool, name}]});
+  const args = {serial:'qa-device', packageName:'qa.example', confirmPackage:'qa.example', action:'clear'};
+  const call = (client, extra = {}) => client.callTool({name, arguments:{...args,...extra}});
+  const unsupported = await call(await mcp(f), {userConfirmation:'mcp-form',confirm:true});
+  assert.equal(unsupported.isError, true);
+  assert.equal(JSON.parse(unsupported.content[0].text).status, 'confirmation_required');
+  const prompts = [];
+  let reply;
+  const client = await mcp(f, undefined, ({params}) => { prompts.push(params); return reply; });
+  for (reply of [{action:'decline'}, {action:'cancel'}, {action:'accept',content:{decision:'取消'}}, {action:'accept',content:{}}]) {
+    const blocked = await call(client);
+    assert.equal(blocked.isError, true);
+    assert.equal(JSON.parse(blocked.content[0].text).executed, false);
+  }
+  assert.equal(live.requests.length, 0);
+  assert.equal(prompts.length, 4);
+  assert.match(prompts[0].message, /清空应用数据.*qa-device.*qa.example.*本地存档/s);
+  assert.deepEqual(prompts[0].requestedSchema.properties.decision.enum, ['取消','仅允许本次']);
+  reply = await approve();
+  assert.ok(!(await call(client)).isError);
+  assert.equal(live.requests[0].userConfirmation,'mcp-form');
+  reply = {action:'cancel'};
+  assert.equal((await call(client)).isError, true);
+  assert.equal((await call(client,{serial:'abc\nxyz'})).isError, true);
+  assert.ok(!(await call(client,{action:'launch'})).isError);
+  assert.equal(prompts.length, 6);
+  assert.equal(live.requests.length, 2);
+  assert.equal(live.requests[1].userConfirmation, undefined);
+});
+
+test('a changed daemon invalidates pending MCP consent', async t => {
+  const f = await fixture(t), name='aiui_service_log_clear', options={tools:[{...statusTool,name}]};
+  const first = await service(f,'1.0.0',options);
+  let second;
+  const client = await mcp(f,undefined,async () => { second = await service(f,'2.0.0',options); return approve(); });
+  assert.equal((await client.callTool({name,arguments:{}})).isError,true);
+  assert.equal(first.requests.length + second.requests.length,0);
 });
