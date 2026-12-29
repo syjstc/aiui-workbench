@@ -49,6 +49,7 @@ try {
   await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(appRoot, 'mcp/server.mjs')], env: { ...process.env, AIUI_WORKBENCH_HOME: home } }));
   app = await electron.launch({ executablePath: process.env.AIUI_QA_APP_EXECUTABLE || undefined, args: [appRoot], cwd: appRoot, env: { ...process.env, AIUI_WORKBENCH_HOME: home, ELECTRON_RUN_AS_NODE: '' } });
   const page = await app.firstWindow();
+  await page.getByRole('button', { name: '切换到中文', exact: true }).click();
   page.on('pageerror', error => report.errors.push(error.message));
   const gotoLogs = () => page.getByRole('button', { name: '日志与记录', exact: true }).click();
   const history = page.getByRole('region', { name: '全部任务记录', exact: true });

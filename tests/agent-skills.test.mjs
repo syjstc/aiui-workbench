@@ -12,18 +12,22 @@ import {toolCatalog,legacyToolCatalog} from '../core/tool-catalog.mjs';
 import {officialSkillBundles} from '../core/official-skills.mjs';
 import {sha} from '../core/util.mjs';
 
-async function fixture(t){
+async function fixture(t, serviceName){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'aiui-agent-skills-')),projectPath=path.join(root,'project');await fs.mkdir(projectPath);
   const knowledge=await new Knowledge(path.join(root,'service')).init();
-  t.after(async()=>{await knowledge.close();await fs.rm(root,{recursive:true,force:true});});
-  return {root,knowledge,project:{projectPath,agentPath:projectPath,knowledgeRevision:knowledge.meta.revision}};
+  let w;
+  t.after(async()=>{
+    await w?.close();
+    await knowledge.close();
+    await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});
+  });
+  if (serviceName) w = await new Workbench(path.join(root, serviceName)).init();
+  return {root,knowledge,w,project:{projectPath,agentPath:projectPath,knowledgeRevision:knowledge.meta.revision}};
 }
 const options={globalRoots:[]};
 
 test('temporary glasses cleanup reaches AI before deployment and keeps removal scoped', async t => {
-  const {root}=await fixture(t);
-  const w=await new Workbench(path.join(root,'cleanup-service')).init();
-  t.after(()=>w.close());
+  const {root,w} = await fixture(t, 'cleanup-service');
   w.skillHome=path.join(root,'skills');
   w.skillOptions={globalRoots:[]};
   const catalog=toolCatalog();
@@ -116,7 +120,7 @@ test('skill setup refuses symlinked destinations and an unsafe ignore file befor
 });
 
 test('copied configuration, failed calls, CLI and discovery do not verify an external AI connection',async t=>{
-  const {root}=await fixture(t),w=await new Workbench(path.join(root,'connection-service')).init();t.after(()=>w.close());
+  const {root,w} = await fixture(t, 'connection-service');
   for(const actor of ['desktop','CLI','MCP-discovery'])await w.call('aiui_context_get',{},actor);
   await w.call('aiui_mcp_config',{},'MCP');await assert.rejects(w.call('aiui_context_get',{projectId:'absent'},'MCP'));
   assert.equal(w.status().aiConnection.verifiedThisSession,false);
@@ -133,7 +137,7 @@ test('copied configuration, failed calls, CLI and discovery do not verify an ext
 });
 
 test('one setup call installs only missing user skills, checks the environment once and leaves project creation to the user request',async t=>{
-  const {root}=await fixture(t),w=await new Workbench(path.join(root,'setup-service')).init();t.after(()=>w.close());
+  const {root,w} = await fixture(t, 'setup-service');
   w.skillHome=path.join(root,'user-home');await fs.mkdir(w.skillHome);w.skillOptions={globalRoots:[]};let checks=0;w.devices.check=async()=>{checks++;return {adb:true,aix:true,devices:[]};};
   const context=await w.call('aiui_context_get',{setup:true},'MCP');assert.equal(checks,1);assert.equal(context.skillSetup.status,'ready');assert.equal(context.skillSetup.scope,'user');assert.ok(context.skillSetup.skills.every(s=>s.status==='installed'));assert.deepEqual(context.environment.devices,[]);assert.match(context.nextAction,/ask what app/);assert.equal(w.projects.list().length,0);
   assert.equal(await fs.access(path.join(w.skillHome,'.aixignore')).then(()=>true,()=>false),false);
@@ -141,8 +145,7 @@ test('one setup call installs only missing user skills, checks the environment o
 });
 
 test('official specialist skills install after sync and stay out of initial MCP context bodies', async t => {
-  const { root } = await fixture(t), w = await new Workbench(path.join(root, 'specialists-service')).init();
-  t.after(() => w.close());
+  const {root,w} = await fixture(t, 'specialists-service');
   w.skillHome = path.join(root, 'skill-profile');
   const globalRoot = path.join(w.skillHome, '.agents/skills');
   w.skillOptions = { globalRoots: [globalRoot] };
